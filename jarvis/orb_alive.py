@@ -24,6 +24,7 @@ LOOPS, LOOP_POINTS = 9, 90
 STREAKS, STREAK_POINTS = 55, 16
 LINKS, LINK_POINTS = 95, 26  # broken lines joining the core to the rings
 ARCS, ARC_POINTS = 44, 40  # thin curves filling the space in between
+FADERS, FADER_POINTS = 9, 110  # lines on the outer ring that glow and fade away
 DEBRIS = 380  # dashes floating inside the ring
 DUST = 1100  # single dots filling the whole ball
 
@@ -156,6 +157,15 @@ class AliveOrb:
         )]).astype(np.float32)
         self._twinkle = rng.uniform(0, TAU, self._light.size).astype(np.float32)
 
+        # Faders use their own random numbers, so changing them leaves the rest alone
+        rng = np.random.default_rng(3)
+        self._fader_angle = column(TAU * (np.arange(FADERS) + rng.random(FADERS)) / FADERS)
+        self._fader_length = column(rng.uniform(0.6, 1.3, FADERS))
+        self._fader_offset = column(rng.uniform(-4, 9, FADERS))
+        self._fader_phase = column(rng.permutation(FADERS) * TAU / FADERS)  # they take turns
+        self._fader_step = np.linspace(0, 1, FADER_POINTS, dtype=np.float32)
+        self._fader_light = 0.6 * np.sin(np.pi * self._fader_step).clip(0) ** 0.7
+
     def advance(self, step, spin, energy):
         self._energy = energy
         self._flow += step * (0.5 + 2.0 * energy)
@@ -263,6 +273,13 @@ class AliveOrb:
         r = self._dust_radius + 4 * np.sin(t * 0.5 + self._dust_phase * 2)
         add_polar(a, r, self._dust_depth)
 
+        # Faders: a few gently wavy lines sliding along the outer ring
+        u, p = self._fader_step, self._fader_phase
+        a = self._fader_angle + self._fader_length * u + t * 0.06
+        r = self._bent_radius(a) + self._fader_offset
+        r = r + 1.8 * np.sin(u * 11 + t * 0.9 + p) + 1.0 * np.sin(u * 23 - t * 0.7 + p)
+        add_polar(a + spin * 0.4, r, 5 * np.sin(a * 3 + t * 0.6))
+
         return np.concatenate(xs), np.concatenate(ys), np.concatenate(zs)
 
     def _project(self, x, y, z):
@@ -287,6 +304,9 @@ class AliveOrb:
         left, top = x.astype(np.int64), y.astype(np.int64)
         fx, fy = x - left, y - top
         light = self._light * (0.9 + 0.4 * np.sin(self._flow * 2.5 + self._twinkle))
+        # Each fader glows, disappears completely, then comes back
+        glow = np.sin(self._flow * 0.7 + self._fader_phase).clip(0) ** 1.5
+        light = np.concatenate([light, (glow * self._fader_light).ravel()])
         light = light * nearness * inside * self._scale**2  # sharper screens have more, smaller pixels
         corner = top * size + left
         where = np.concatenate([corner, corner + 1, corner + size, corner + size + 1])
