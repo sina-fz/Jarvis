@@ -2,11 +2,20 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from jarvis.models import LOADING, MODEL_FOLDER
+from jarvis.models import LOADING, MODEL_FOLDER, download_from_hub
 
-MODEL = "base.en"  # "small.en" copes better with noise or accents, but is about 3x slower
+# NVIDIA's Parakeet, English only. The long number is the exact version to download.
+MODEL = "istupakov/parakeet-tdt-0.6b-v2-onnx"
+VERSION = "13288b36e8b7a7e90d46f10cae60d9c5ec7b1d45"
+FILES = ["config.json", "vocab.txt", "encoder-model.int8.onnx", "decoder_joint-model.int8.onnx"]
+SAMPLE_RATE = 16000
+THREADS = 4  # processor cores to use
+# Seconds of silence to add around the sound. Without it, the model can miss a lone "yes". If
+# the first try hears nothing, the second one usually does.
+PADDING = (0.25, 0.5)
 
 
 class Transcriber(QObject):
@@ -35,21 +44,30 @@ class Transcriber(QObject):
     def _load(self):
         if self._model:
             return
-        from faster_whisper import WhisperModel  # slow to import, so not at the top
+        # Slow to import, so not at the top
+        import onnx_asr
+        import onnxruntime
 
-        options = dict(device="cpu", compute_type="int8", cpu_threads=4, download_root=str(MODEL_FOLDER))
-        try:
-            # Use the copy on disk, so this works without internet.
-            self._model = WhisperModel(MODEL, local_files_only=True, **options)
-        except Exception:
-            self._model = WhisperModel(MODEL, **options)  # first run: download it
+        folder = MODEL_FOLDER / "hearing"
+        download_from_hub(MODEL, VERSION, FILES, folder)
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = THREADS
+        # Give memory and the processor back after each sentence. It's just as fast.
+        options.enable_cpu_mem_arena = options.enable_mem_pattern = False
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self._model = onnx_asr.load_model(
+            "nemo-conformer-tdt", folder, quantization="int8",
+            sess_options=options, providers=["CPUExecutionProvider"],
+        )
 
     def _run(self, purpose, audio):
         try:
             self._load()
-            # The voice filter skips silence, which the model can mistake for words.
-            parts, _ = self._model.transcribe(audio, language="en", beam_size=1, vad_filter=True)
-            text = " ".join(part.text.strip() for part in parts).strip()
+            for seconds in PADDING:
+                padded = np.pad(audio, int(seconds * SAMPLE_RATE))
+                text = self._model.recognize(padded, sample_rate=SAMPLE_RATE).strip()
+                if text:
+                    break
         except Exception as error:
             self.failed.emit(f"I couldn't understand the audio: {error}")
         else:

@@ -7,11 +7,13 @@ While on, it is in one of three modes:
 """
 
 import queue
+import shutil
+import ssl
 import threading
 import urllib.request
 from collections import deque
-from pathlib import Path
 
+import certifi
 import numpy as np
 import sounddevice as sd
 from PySide6.QtCore import QObject, Signal
@@ -98,6 +100,23 @@ class Listener(QObject):
                     self.heard.emit(finished)
 
 
+def download(url, path):
+    """Download a file, unless it's already here."""
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Download under another name, so a broken download is never used.
+        partial = path.with_name(path.name + ".part")
+        # Check websites against certifi's list, because Windows' own list can be out of date.
+        trusted = ssl.create_default_context(cafile=certifi.where())
+        with urllib.request.urlopen(url, timeout=30, context=trusted) as response:
+            with open(partial, "wb") as file:
+                shutil.copyfileobj(response, file)
+            size = response.headers.get("Content-Length")
+        if size and partial.stat().st_size != int(size):
+            raise OSError(f"The download of {path.name} was cut off.")
+        partial.replace(path)
+
+
 def load_model(path):
     """Open a small model file, using a single processor core."""
     import onnxruntime
@@ -122,13 +141,8 @@ class WakeWord:
 
     def __init__(self):
         folder = MODEL_FOLDER / "wake"
-        folder.mkdir(parents=True, exist_ok=True)
         for name in self.FILES:
-            if not (folder / name).exists():
-                # Download under another name, so a broken download is never used.
-                partial = folder / f"{name}.part"
-                urllib.request.urlretrieve(self.URL + name, partial)
-                partial.replace(folder / name)
+            download(self.URL + name, folder / name)
         self._pitches, self._describe, self._score = (load_model(folder / f) for f in self.FILES)
 
         # A deque with a maximum length drops its oldest sound by itself.
@@ -171,14 +185,14 @@ class WakeWord:
 class SpeechCollector:
     """Works out when you start and stop talking, and keeps what you said."""
 
+    # A small "is this speech?" model called Silero
+    URL = "https://github.com/SYSTRAN/faster-whisper/raw/v1.2.1/faster_whisper/assets/silero_vad_v6.onnx"
     FRAME = 512  # the speech detector looks at this many samples at a time
     CONTEXT = 64  # plus a few from just before
 
     def __init__(self):
-        import faster_whisper
-
-        # faster-whisper comes with a small "is this speech?" model, so reuse it.
-        path = Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx"
+        path = MODEL_FOLDER / "speech" / "silero_vad_v6.onnx"
+        download(self.URL, path)
         self._detector = load_model(path)
         self.reset()
 

@@ -1,6 +1,7 @@
 PySide6-Essentials==6.12.1
 numpy==2.5.5
-faster-whisper==1.2.1
+onnx-asr[cpu,hub]==0.13.0
+certifi==2026.11.20
 sounddevice==0.5.6
 piper-tts==1.9.2
 claude-agent-sdk==0.2.205
