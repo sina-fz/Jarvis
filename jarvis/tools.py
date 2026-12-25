@@ -1,0 +1,104 @@
+"""The menu of actions Claude can choose from. The actions themselves are in actions.py."""
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
+from jarvis import actions
+
+SERVER = "jarvis"
+
+
+def _text(description):
+    return {"type": "string", "description": description}
+
+
+def _choice(*options):
+    return {"type": "string", "enum": list(options)}
+
+
+# name, what Claude is told about it, what it needs, optional extras, and the function to run
+MENU = [
+    (
+        "open_app",
+        "Open an app that's installed on this computer. If several match, ask which one.",
+        {"name": _text("The app's name, such as Google Chrome")}, {}, actions.open_app,
+    ),
+    (
+        "open_website",
+        "Open a web page in the browser.",
+        {"address": _text("The web address, such as youtube.com")}, {}, actions.open_website,
+    ),
+    (
+        "search_in_browser",
+        "Show search results in the browser, for requests like 'google this', 'find it on YouTube' "
+        "or 'show me on the map'. To find something out and say the answer, use WebSearch instead.",
+        {"site": _choice(*actions.SEARCH_PAGES), "words": _text("What to search for")}, {},
+        actions.search_in_browser,
+    ),
+    (
+        "change_volume",
+        "Change the computer's volume. Up and down move it by 10; set needs a level.",
+        {"change": _choice("set", "up", "down", "mute", "unmute")},
+        {"level": {"type": "integer", "minimum": 0, "maximum": 100}}, actions.change_volume,
+    ),
+    (
+        "press_media_key",
+        "Control music or video that's already open. Play and pause are the same key.",
+        {"key": _choice(*actions.MEDIA_KEYS)}, {}, actions.press_media_key,
+    ),
+    (
+        "find_files",
+        "Find files and folders by name in the user's own folders. Returns a numbered list.",
+        {"name": _text("One or more words from the name. Fewer words find more.")}, {}, actions.find_files,
+    ),
+    (
+        "open_file",
+        "Open a file or folder that find_files found.",
+        {"number": {"type": "integer", "description": "Its number in the find_files list"}}, {}, actions.open_file,
+    ),
+]
+
+BUILT_IN = ["WebSearch"]  # Claude's own web search, for answers it says out loud
+ALLOWED = BUILT_IN + [f"mcp__{SERVER}__{name}" for name, *_ in MENU]
+
+
+def make_server(is_cancelled, on_done):
+    """Package the menu for Claude.
+
+    is_cancelled() is checked right before acting, so a click can still stop an action.
+    on_done() is called after each action that worked.
+    """
+    from claude_agent_sdk import create_sdk_mcp_server, tool
+
+    worker = ThreadPoolExecutor(max_workers=1)  # one action at a time, away from the conversation
+
+    def run(action, details):
+        if is_cancelled():
+            return "Cancelled by the user.", False
+        try:
+            return action(**details), True
+        except actions.ActionError as problem:
+            return str(problem), False
+        except Exception as error:
+            print(f"Action failed: {error}", flush=True)
+            return "That didn't work.", False
+
+    def make_tool(name, description, needs, extras, action):
+        schema = {
+            "type": "object",
+            "properties": {**needs, **extras},
+            "required": list(needs),
+            "additionalProperties": False,
+        }
+
+        @tool(name, description, schema)
+        async def handler(details):
+            print(f"Action: {name} {details}", flush=True)
+            result, worked = await asyncio.get_running_loop().run_in_executor(worker, run, action, details)
+            if worked:
+                on_done()
+            return {"content": [{"type": "text", "text": result}], "is_error": not worked}
+
+        return handler
+
+    return create_sdk_mcp_server(SERVER, tools=[make_tool(*item) for item in MENU])

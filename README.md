@@ -21,7 +21,8 @@ The Python environment lives outside this folder so OneDrive doesn't sync thousa
 
 - **Ctrl+Alt+J** brings Jarvis up, and pressing it again sends it away.
 - Say **"Hey Jarvis"** or click the orb to start a conversation.
-- Say **"That's all"** to end it. Clicking while Jarvis talks cuts it off.
+- Say **"That's all"** or **"stop listening"**, or click the orb again, to end it. After that Jarvis
+  ignores everything until the next "Hey Jarvis" or click.
 
 Ask it anything. Every conversation starts on Claude's lightest model to save usage:
 
@@ -29,8 +30,22 @@ Ask it anything. Every conversation starts on Claude's lightest model to save us
 - **"Use the smartest model"** or **"use Opus"** picks the strongest one.
 - **"Go back to the light model"** switches back.
 
+Jarvis can also do things for you:
+
+- **"Open Chrome"**, **"open YouTube"**, or any other app or website.
+- **"Google flights to Toronto"**, or search YouTube or Maps the same way.
+- **"Look up who won the last World Cup"** searches the web and says the answer.
+- **"Set the volume to 30"**, **"mute"**, **"pause the music"**, **"next song"**.
+- **"Find my resume and open it"** searches your folders by file name.
+
+It can only use the fixed list of actions in `jarvis/tools.py`. It can't run commands, or delete,
+send or buy anything. Programs and scripts it finds are shown in their folder, never opened.
+
 This uses your Claude Code login, so questions count toward your Claude plan. Run `claude` in a
-terminal and sign in if you haven't. What you say is sent to Claude as text, never as sound.
+terminal and sign in if you haven't. Jarvis tells you when half of your 5-hour session is used, and
+stops at 75% until it resets. Everything you do with Claude counts, not just Jarvis. To change those
+numbers, edit `TELL_AT` and `STOP_AT` in `jarvis/brain.py`. What you say is sent to Claude as text, never as sound.
+When you search for files, the names and dates of the matches are sent too, but not what's inside them.
 
 If you can see the orb, the microphone is on. If you can't, it's off.
 
@@ -43,5 +58,5 @@ talking happen on your own computer. Right-click the tray icon to change the loo
 - [x] 2. Turn speech into text
 - [x] 3. "Hey Jarvis", a voice, and conversations
 - [x] 4. Connect Claude for real answers
-- [ ] 5. Open apps and websites, and search the web
+- [x] 5. Open apps and websites, and search the web
 - [ ] 6. Start with Windows, and use less power
