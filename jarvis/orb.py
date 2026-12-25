@@ -7,13 +7,16 @@ from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
+from jarvis.orb_alive import AliveOrb
 from jarvis.orb_art import (
-    DEFAULT_STYLE,
+    ALIVE,
+    DEFAULT_LOOK,
     PALETTES,
     RING,
     SIZE,
     STYLES,
     heat_color,
+    make_backdrop,
     make_layers,
     polar,
 )
@@ -21,6 +24,9 @@ from jarvis.orb_art import (
 ACTIVE_FRAME_MS = 33  # about 30 frames per second
 IDLE_FRAME_MS = 50  # slower when idle, to save battery
 FADE_SECONDS = 0.5  # how long a color change takes
+# How dark the glass behind the Alive look is, up to 1. This is too faint to see, but at
+# 0 Windows would send clicks between the glowing parts to whatever is behind the orb.
+ALIVE_GLASS = 0.02
 
 
 @dataclass
@@ -72,17 +78,20 @@ class Orb(QWidget):
         self.setFixedSize(SIZE, SIZE)
         self._move_to_right_edge()
 
-        self.set_style(DEFAULT_STYLE)
+        self.set_look(DEFAULT_LOOK)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate)
         self._timer.start(IDLE_FRAME_MS)
 
-    def set_style(self, name):
-        """Repaint the orb in one of the looks from orb_art.STYLES."""
+    def set_look(self, name):
+        """Switch to one of the looks in orb_art.LOOKS."""
         scale = QGuiApplication.primaryScreen().devicePixelRatio()
-        self._style = STYLES[name]
-        self._layers = {p: make_layers(p, scale, self._style) for p in PALETTES}
+        self._backdrop = make_backdrop(scale)
+        self._alive = AliveOrb(scale) if name == ALIVE else None
+        if not self._alive:
+            self._style = STYLES[name]
+            self._layers = {p: make_layers(p, scale, self._style) for p in PALETTES}
         self.update()
 
     def set_state(self, state):
@@ -110,6 +119,8 @@ class Orb(QWidget):
         self._time += step
         self._spin += self._motion.spin * step
         self._pulse += self._motion.pulse * step
+        if self._alive:
+            self._alive.advance(step, self._motion.spin, self._motion.energy)
         self.update()
 
     def paintEvent(self, event):
@@ -118,12 +129,16 @@ class Orb(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.translate(SIZE / 2, SIZE / 2)  # makes (0, 0) the middle of the orb
 
-        self._draw_layer(painter, self._layers["gold"]["backdrop"])
+        self._draw_layer(painter, self._backdrop, opacity=ALIVE_GLASS if self._alive else 1.0)
+        old_palette, palette = STATES[self._old_state][0], STATES[self.state][0]
+        if self._alive:
+            self._alive.draw(painter, old_palette, palette, self._fade)
+            return
         # From here on, overlapping light adds up instead of covering.
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
         if self._fade < 1:
-            self._draw_hologram(painter, STATES[self._old_state][0], 1 - self._fade)
-        self._draw_hologram(painter, STATES[self.state][0], self._fade)
+            self._draw_hologram(painter, old_palette, 1 - self._fade)
+        self._draw_hologram(painter, palette, self._fade)
 
     def _draw_hologram(self, painter, palette, opacity):
         layers = self._layers[palette]

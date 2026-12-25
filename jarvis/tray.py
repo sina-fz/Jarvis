@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QActionGroup, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from jarvis.orb_art import DEFAULT_STYLE, STYLES
+from jarvis.orb_art import DEFAULT_LOOK, LOOKS
 
 
 def make_icon():
@@ -37,12 +37,12 @@ class Tray(QSystemTrayIcon):
     def _add_look_menu(self):
         look_menu = self.menu.addMenu("Look")
         self.looks = QActionGroup(self)  # only one look can be ticked at a time
-        for name in STYLES:
+        for name in LOOKS:
             action = look_menu.addAction(name)
             action.setCheckable(True)
-            action.setChecked(name == DEFAULT_STYLE)
+            action.setChecked(name == DEFAULT_LOOK)
             self.looks.addAction(action)
-        self.looks.triggered.connect(lambda action: self.orb.set_style(action.text()))
+        self.looks.triggered.connect(lambda action: self.orb.set_look(action.text()))
 
     def toggle_orb(self):
         self.orb.setVisible(not self.orb.isVisible())

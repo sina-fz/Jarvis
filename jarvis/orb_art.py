@@ -46,7 +46,9 @@ STYLES = {
         26, (0.35, 0.9), 105, (0.5, 1.2), (20, 9), 0.9, 190, (0, 1), dotted=True, lopsided=True
     ),
 }
-DEFAULT_STYLE = "Wild"
+ALIVE = "Alive"  # drawn dot by dot in orb_alive.py instead of painted here
+LOOKS = (ALIVE, *STYLES)
+DEFAULT_LOOK = ALIVE
 
 
 def heat_color(palette, heat, alpha=255):
@@ -60,10 +62,13 @@ def polar(angle, radius):
     return QPointF(math.cos(angle) * radius, math.sin(angle) * radius)
 
 
+def make_backdrop(scale):
+    return _paint(_backdrop, "gold", scale, None, glow=0)
+
+
 def make_layers(palette, scale, style):
     """Paint every piece in one color. The fixed seeds keep shapes identical across colors."""
     layers = {
-        "backdrop": _paint(_backdrop, palette, scale, style, glow=0),
         "ring": _paint(_ring, palette, scale, style, glow=0.6 if style.lopsided else 1.0),
         "swirl": _paint(_swirl, palette, scale, style),
         "streaks": _paint(_streaks, palette, scale, style),
