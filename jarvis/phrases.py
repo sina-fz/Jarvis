@@ -15,9 +15,10 @@ SWITCHED = {
 }
 
 # Small words that may come before or after a control phrase
-_FILLER = r"(?:ok|okay|alright|all right|yes|yeah|yep|no|nope|and|well|so|hey|jarvis|thanks|thank you|bye|for now|for today)"
+_FILLER = r"(?:ok|okay|alright|all right|yes|yeah|yep|no|nope|and|well|so|hey|jarvis|thanks|thank you|bye|for now|for today|i think|i guess|so much|very much|please)"
 _ENDINGS = (
-    r"(?:that's all|that is all|that'll be all|that will be all|that's it"
+    r"(?:(?:that's|thats|that is|that'll be|that will be|that would be) all(?: i (?:need|needed|want|wanted|have|had))?"
+    r"|that's it|(?:stop listening|go to sleep|mute yourself)(?: to me)?(?: now)?"
     r"|thanks jarvis|thank you jarvis|bye jarvis|goodbye jarvis|goodbye|bye bye)"
 )
 _YES = r"(?:yes|yeah|yep|yup|sure|i'm done|i am done|i'm good|that's right)"

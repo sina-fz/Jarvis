@@ -210,6 +210,10 @@ class Orb(QWidget):
             self._dragging = True
             self.move(event.globalPosition().toPoint() - self._press_pos)
 
+    def mouseDoubleClickEvent(self, event):
+        """Count a double-click as one click, so it doesn't start and stop Jarvis at once."""
+        self._press_pos = None  # ignore the second release
+
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton or self._press_pos is None:
             return

@@ -63,15 +63,12 @@ class Assistant(QObject):
             self._go_away()
 
     def on_click(self):
+        """Click to start talking, and click again to end it, whatever Jarvis is doing."""
         if self.mode in ("waiting", "checking"):
             self._greet()
-        elif self.mode == "speaking":  # a click cuts Jarvis off
+        elif self.mode in ("listening", "thinking", "speaking"):
             self._speaker.stop()
-            self._drop_question()
-            self._on_spoken()
-        elif self.mode == "thinking":  # never mind, ask something else
-            self._drop_question()
-            self._listen()
+            self._wait()
 
     # Moving between modes
 
@@ -174,10 +171,6 @@ class Assistant(QObject):
                 self._say(phrases.SWITCHED[level], then=self._listen)
                 return
         self._question = self._brain.ask(question)
-
-    def _drop_question(self):
-        self._question = None
-        self._brain.stop()
 
     # Claude's answer arrives one sentence at a time, and is spoken as it comes in
 
