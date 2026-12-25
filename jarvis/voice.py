@@ -17,7 +17,7 @@ VERSION = "1939ad2a8e416c0acfeecc08a694d14ef25f2231"  # the exact version to dow
 # The voice is a mix. The numbers are how much of each to use, and should add up to 1.
 # The British men are bm_george, bm_lewis, bm_fable and bm_daniel.
 MIX = {"bm_george": 0.5, "bm_lewis": 0.5}
-SPEED = 1.0  # higher talks faster
+SPEED = 1.05  # higher talks faster
 ACCENT = "en-gb-x-rp"  # British pronunciation
 
 SAMPLE_RATE = 24000  # sound samples per second
