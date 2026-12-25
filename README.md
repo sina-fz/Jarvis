@@ -49,8 +49,9 @@ When you search for files, the names and dates of the matches are sent too, but 
 
 If you can see the orb, the microphone is on. If you can't, it's off.
 
-The first run downloads the speech, voice and wake word models. After that, hearing and
+The first run downloads the speech, voice and wake word models (about 1 GB). After that, hearing and
 talking happen on your own computer. Right-click the tray icon to change the look or quit.
+To change the voice or how fast it talks, edit `MIX` and `SPEED` in `jarvis/voice.py`.
 
 ## Roadmap
 

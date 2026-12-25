@@ -37,7 +37,8 @@ You are warm, quick and a little witty.
 
 Everything you write is read aloud, so write the way people talk: plain sentences, with no \
 lists, headings, symbols, links or code. Answer in one to three short sentences unless \
-{NAME} asks for more detail. For hard questions, lead with your answer and then the main reason.
+{NAME} asks for more detail. Don't open with a tiny sentence like "Sure!" when more follows; make \
+it part of the next one. For hard questions, lead with your answer and then the main reason.
 
 {NAME}'s words come from speech recognition, so some may be misheard. Go with the likeliest \
 meaning, and ask if you really can't tell.
@@ -325,9 +326,20 @@ def clock(timestamp):
     return datetime.fromtimestamp(timestamp).strftime("%I:%M %p").lstrip("0")
 
 
+# Dots that don't end a sentence: "Dr. Smith", "the U.S. team" and "7 p.m. Central"
+_NOT_AN_END = "".join(rf"(?<!\b{word}\.)" for word in ("Mr", "Mrs", "Ms", "Dr", "St", "vs", "[A-Za-z]"))
+_TIME_ZONE = r"(?:Central|Eastern|Mountain|Pacific|Atlantic|[A-Z]{1,4}T|UTC)\b"
+_SENTENCE_END = re.compile(
+    rf"(?<=[.!?]){_NOT_AN_END}\s+"
+    # "at 7 p.m." can end a sentence too, but only the next word tells
+    rf"|(?<=\b[ap]\.m\.)\s+(?!{_TIME_ZONE})(?=[A-Z][\w']*[^\w'])"
+    r"|\n+"
+)
+
+
 def split_sentences(text):
     """Split after sentence endings. The last piece is whatever isn't finished yet."""
-    return re.split(r"(?<=[.!?])\s+|\n+", text)
+    return _SENTENCE_END.split(text)
 
 
 def make_speakable(text):

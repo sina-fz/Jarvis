@@ -13,6 +13,7 @@ SWITCHED = {
     "smart": "Okay, I'm on a smarter model now.",
     "smartest": "Okay, I'm on my smartest model now.",
 }
+FIXED = (*GREETINGS, GOODBYE, CHECK_IN, KEEP_GOING, *SWITCHED.values())  # everything above
 
 # Small words that may come before or after a control phrase
 _FILLER = r"(?:ok|okay|alright|all right|yes|yeah|yep|no|nope|and|well|so|hey|jarvis|thanks|thank you|bye|for now|for today|i think|i guess|so much|very much|please)"

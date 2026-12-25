@@ -39,6 +39,7 @@ class Assistant(QObject):
         listener.woke.connect(self._on_woke)
         listener.heard.connect(self._on_heard)
         transcriber.finished.connect(self._on_text)
+        speaker.started.connect(self._on_talking)
         speaker.finished.connect(self._on_spoken)
         brain.sentence.connect(self._on_sentence)
         brain.finished.connect(self._on_answered)
@@ -179,7 +180,7 @@ class Assistant(QObject):
             return
         if self.mode == "thinking":
             self._after_speaking = self._listen
-            self._set_mode("speaking")
+            self.mode = "speaking"  # the orb keeps thinking until the sound starts
             self._speaker.start()
         print(f"Jarvis ({self._brain.level}): {sentence}", flush=True)
         self._speaker.add(sentence)
@@ -193,6 +194,10 @@ class Assistant(QObject):
         if number == self._question:
             self._question = None
             self._say(reason, then=self._listen)
+
+    def _on_talking(self):
+        if self.mode == "speaking":
+            self._set_mode("speaking")
 
     def _on_spoken(self):
         if self.mode == "speaking":

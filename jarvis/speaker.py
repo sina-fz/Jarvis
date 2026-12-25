@@ -1,20 +1,42 @@
-"""Jarvis's voice. Turns text into speech on this computer and plays it."""
+"""Plays Jarvis's voice. Making the sound happens in voice.py."""
 
 import queue
 import threading
+import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import sounddevice as sd
 from PySide6.QtCore import QObject, Signal
 
-from jarvis.models import LOADING, MODEL_FOLDER
+from jarvis import phrases
+from jarvis.models import LOADING
+from jarvis.voice import SAMPLE_RATE, Voice, split_opening
 
-VOICE = "en_GB-alan-medium"  # more to try: https://rhasspy.github.io/piper-samples
-BLOCK_SECONDS = 0.05  # sound is played in small pieces, so it can stop quickly
+BLOCK = SAMPLE_RATE // 20  # sound is played in small pieces, so it can stop quickly
+
+# This voice is made only a little faster than it's spoken, so if Jarvis started talking right
+# away, it would run out in the middle of an answer. Instead it works out how long to hold back
+# so that each sentence is ready in time.
+LONGEST_HOLD = 4.0  # seconds: never hold back longer than this
+MORE_COMING = 0.3  # seconds to wait for another sentence before talking
+SHORT_PAUSE = 0.2  # seconds: a pause this short between sentences sounds natural
+SPARE = 1.1  # allow for sentences taking a bit longer to make than expected
+
+
+class Answer:
+    """One thing Jarvis says. The two threads work on it together."""
+
+    def __init__(self):
+        self.sentences = queue.Queue()  # text that has arrived; None means that was all
+        self.sounds = queue.Queue()  # sound that's ready to play; None means that was all
+        self.start_at = 0.0  # don't play anything before this time
+        self.cancel = threading.Event()
 
 
 class Speaker(QObject):
+    started = Signal()  # you can hear Jarvis now
     finished = Signal()
     failed = Signal(str)
 
@@ -22,10 +44,14 @@ class Speaker(QObject):
         super().__init__()
         self.level = 0.0  # how loud Jarvis is right now, 0 to 1
         self._voice = None
-        self._cancel = threading.Event()
-        self._sentences = queue.Queue()
-        self._worker = ThreadPoolExecutor(max_workers=1)
-        self._worker.submit(self._warm_up)
+        self._ready = {}  # sounds made ahead of time, for the phrases Jarvis says a lot
+        self._work = 0.06  # seconds it takes to make the sound of one letter; measured as it goes
+        self._length = 0.07  # seconds one letter lasts when spoken; also measured
+        self._answer = Answer()
+        # One thread makes the sound while the other plays it, so there are no gaps.
+        self._maker = ThreadPoolExecutor(max_workers=1)
+        self._player = ThreadPoolExecutor(max_workers=1)
+        self._maker.submit(self._warm_up)
 
     def say(self, text):
         """Say one thing. The finished signal arrives at the end, unless stop() is called."""
@@ -37,19 +63,23 @@ class Speaker(QObject):
 
     def start(self):
         self.stop()
-        self._cancel = threading.Event()
-        self._sentences = queue.Queue()
-        self._worker.submit(self._run, self._sentences, self._cancel)
+        self._answer = Answer()
+        self._maker.submit(self._make, self._answer)
+        self._player.submit(self._play, self._answer)
 
     def add(self, text):
-        self._sentences.put(text)
+        self._answer.sentences.put(text)
 
     def finish(self):
-        self._sentences.put(None)
+        self._answer.sentences.put(None)
 
     def stop(self):
-        self._cancel.set()
-        self._sentences.put(None)  # wakes it up if it was waiting for the next sentence
+        self._answer.cancel.set()
+        self._answer.sentences.put(None)  # wakes it up if it was waiting for the next sentence
+        if self._voice:
+            self._voice.cancel()
+
+    # Everything below runs on the two other threads
 
     def _warm_up(self):
         try:
@@ -57,23 +87,105 @@ class Speaker(QObject):
                 self._load()
         except Exception as error:
             self.failed.emit(f"I couldn't load my voice: {error}")
+            return
+        self._prepare(phrases.FIXED)
 
     def _load(self):
-        if self._voice:
-            return
-        from piper_tts import PiperVoice
-        from piper_tts.download_voices import download_voice
+        if not self._voice:
+            self._voice = Voice()
 
-        folder = MODEL_FOLDER / "voice"
-        if not (folder / f"{VOICE}.onnx.json").exists():
-            folder.mkdir(parents=True, exist_ok=True)
-            download_voice(VOICE, folder)
-        self._voice = PiperVoice.load(folder / f"{VOICE}.onnx")
+    def _prepare(self, waiting, tries=20):
+        """Make one phrase, then get back in line for the rest, so real answers go first."""
+        text, *waiting = waiting
+        try:
+            self._ready[text] = self._make_one(text)
+        except Exception:  # Jarvis had something to say, so do this one later
+            waiting.append(text)
+        if waiting and tries:
+            self._maker.submit(self._prepare, waiting, tries - 1)
 
-    def _run(self, sentences, cancel):
+    def _make(self, answer):
+        """Turn sentences into sound as they arrive, until finish() adds a None."""
+        waiting = deque()  # text that still has to be turned into sound
+        ahead = 0.0  # seconds of sound made since Jarvis was last silent
+        ready_since = 0.0  # when the first of that sound was ready
+        more = True
         try:
             self._load()
-            self._play(sentences, cancel)
+            while True:
+                # Take everything that has arrived, and only wait if there's nothing else to do.
+                while more and not (waiting and answer.sentences.empty()):
+                    text = answer.sentences.get()
+                    if text is None:
+                        more = False
+                    elif text in self._ready or (ahead and time.monotonic() >= answer.start_at):
+                        waiting.append(text)
+                    else:  # not talking yet, and shorter pieces let Jarvis start sooner
+                        waiting.extend(split_opening(text))
+                    self._plan_start(answer, ahead, ready_since, waiting, more)
+                if answer.cancel.is_set() or not waiting:
+                    return
+
+                sound = self._make_one(waiting.popleft())
+                if not len(sound):  # nothing to say, such as a lone emoji
+                    continue
+                now = time.monotonic()
+                if now > answer.start_at + ahead:  # Jarvis is silent, so hold back again
+                    ahead, ready_since = 0.0, now
+                    answer.start_at = float("inf")
+                ahead += len(sound) / SAMPLE_RATE
+                self._plan_start(answer, ahead, ready_since, waiting, more)
+                answer.sounds.put(sound)
+        except Exception as error:
+            answer.start_at = 0.0
+            answer.sounds.put(error)
+        finally:
+            answer.sounds.put(None)
+
+    def _plan_start(self, answer, ahead, ready_since, waiting, more):
+        """Decide when to start talking, so that each sentence is ready before it's needed."""
+        now = time.monotonic()
+        if not ahead or now >= answer.start_at:  # nothing to play yet, or already talking
+            return
+        hold = MORE_COMING if more and not waiting else 0.0
+        ready_in = 0.0
+        for text in waiting:
+            ready_in += 0.0 if text in self._ready else len(text) * self._work * SPARE
+            hold = max(hold, ready_in - ahead - SHORT_PAUSE)
+            ahead += len(text) * self._length
+        answer.start_at = min(now + hold, max(now, ready_since + LONGEST_HOLD))
+
+    def _make_one(self, text):
+        sound = self._ready.get(text)
+        if sound is None:
+            began = time.monotonic()
+            sound = self._voice.speak(text)
+            if len(text) > 10:  # very short ones say little about the speed
+                self._work += 0.3 * ((time.monotonic() - began) / len(text) - self._work)
+                self._length += 0.3 * (len(sound) / SAMPLE_RATE / len(text) - self._length)
+        return sound
+
+    def _play(self, answer):
+        cancel = answer.cancel
+        try:
+            with sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream:
+                silent = True
+                while (sound := answer.sounds.get()) is not None:
+                    while time.monotonic() < answer.start_at and not cancel.is_set():
+                        time.sleep(0.01)
+                    if isinstance(sound, Exception):
+                        raise sound
+                    if silent and not cancel.is_set():
+                        self.started.emit()
+                        silent = False
+                    for start in range(0, len(sound), BLOCK):
+                        if cancel.is_set():
+                            stream.abort()
+                            return
+                        piece = sound[start : start + BLOCK]
+                        self.level = min(1.0, float(np.sqrt(np.mean(piece**2))) * 5)
+                        stream.write(piece)
+                    self.level = 0.0
         except Exception as error:
             if not cancel.is_set():
                 self.failed.emit(f"I couldn't speak: {error}")
@@ -82,23 +194,3 @@ class Speaker(QObject):
                 self.finished.emit()
         finally:
             self.level = 0.0
-
-    def _play(self, sentences, cancel):
-        rate = self._voice.config.sample_rate
-        block = int(rate * BLOCK_SECONDS)
-        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as stream:
-            # Go through the sentences as they arrive, until finish() adds a None.
-            for text in iter(sentences.get, None):
-                for piece in self._make_sound(text, block):
-                    if cancel.is_set():
-                        stream.abort()
-                        return
-                    self.level = min(1.0, float(np.sqrt(np.mean(piece**2))) * 5)
-                    stream.write(piece)
-                self.level = 0.0
-
-    def _make_sound(self, text, block):
-        for part in self._voice.synthesize(text):
-            sound = part.audio_float_array.astype(np.float32)
-            for start in range(0, len(sound), block):
-                yield sound[start : start + block]
