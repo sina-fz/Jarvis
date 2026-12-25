@@ -4,7 +4,7 @@ away       the orb is hidden and the microphone is off
 waiting    the orb is up, listening only for "Hey Jarvis"
 checking   something sounded like "Hey Jarvis"; making sure
 listening  in a conversation, and it's your turn
-thinking   working out what you said
+thinking   working out what you said, or waiting for Claude
 speaking   Jarvis is talking
 """
 
@@ -23,7 +23,7 @@ ORB_STATES = {"listening": "listening", "thinking": "thinking", "speaking": "spe
 
 
 class Assistant(QObject):
-    def __init__(self, orb, caption, listener, transcriber, speaker):
+    def __init__(self, orb, caption, listener, transcriber, speaker, brain):
         super().__init__()
         self.mode = "away"
         self._orb = orb
@@ -31,6 +31,8 @@ class Assistant(QObject):
         self._listener = listener
         self._transcriber = transcriber
         self._speaker = speaker
+        self._brain = brain
+        self._question = None  # number of the question Claude is answering
         self._after_speaking = None  # what to do once Jarvis stops talking
         self._asked_if_done = False
 
@@ -38,6 +40,9 @@ class Assistant(QObject):
         listener.heard.connect(self._on_heard)
         transcriber.finished.connect(self._on_text)
         speaker.finished.connect(self._on_spoken)
+        brain.sentence.connect(self._on_sentence)
+        brain.finished.connect(self._on_answered)
+        brain.failed.connect(self._on_no_answer)
         for part in (listener, transcriber, speaker):
             part.failed.connect(self._on_error)
 
@@ -62,7 +67,11 @@ class Assistant(QObject):
             self._greet()
         elif self.mode == "speaking":  # a click cuts Jarvis off
             self._speaker.stop()
+            self._drop_question()
             self._on_spoken()
+        elif self.mode == "thinking":  # never mind, ask something else
+            self._drop_question()
+            self._listen()
 
     # Moving between modes
 
@@ -84,6 +93,8 @@ class Assistant(QObject):
     def _go_away(self):
         self._listener.stop()
         self._speaker.stop()
+        self._question = None
+        self._brain.end()
         self._quiet_timer.stop()
         self._level_timer.stop()
         self._orb.set_level(None)
@@ -94,10 +105,13 @@ class Assistant(QObject):
     def _wait(self):
         self._quiet_timer.stop()
         self._asked_if_done = False
+        self._question = None
+        self._brain.end()
         self._set_mode("waiting")
         self._listener.set_mode(WAKE)
 
     def _greet(self):
+        self._brain.begin()
         self._say(random.choice(phrases.GREETINGS), then=self._listen)
 
     def _listen(self):
@@ -150,8 +164,42 @@ class Assistant(QObject):
         elif was_asked and phrases.is_no(text):
             self._say(phrases.KEEP_GOING, then=self._listen)
         else:
-            # Step 4 replaces this with a real answer from Claude.
-            self._say(f"I heard: {text}", then=self._listen)
+            self._ask(text)
+
+    def _ask(self, text):
+        level, question = phrases.model_request(text, self._brain.level)
+        if level:
+            self._brain.level = level
+            if not question:
+                self._say(phrases.SWITCHED[level], then=self._listen)
+                return
+        self._question = self._brain.ask(question)
+
+    def _drop_question(self):
+        self._question = None
+        self._brain.stop()
+
+    # Claude's answer arrives one sentence at a time, and is spoken as it comes in
+
+    def _on_sentence(self, number, sentence):
+        if number != self._question:
+            return
+        if self.mode == "thinking":
+            self._after_speaking = self._listen
+            self._set_mode("speaking")
+            self._speaker.start()
+        print(f"Jarvis ({self._brain.level}): {sentence}", flush=True)
+        self._speaker.add(sentence)
+
+    def _on_answered(self, number):
+        if number == self._question:
+            self._question = None
+            self._speaker.finish()
+
+    def _on_no_answer(self, number, reason):
+        if number == self._question:
+            self._question = None
+            self._say(reason, then=self._listen)
 
     def _on_spoken(self):
         if self.mode == "speaking":

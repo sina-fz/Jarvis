@@ -1,5 +1,6 @@
 """Jarvis's voice. Turns text into speech on this computer and plays it."""
 
+import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,17 +23,33 @@ class Speaker(QObject):
         self.level = 0.0  # how loud Jarvis is right now, 0 to 1
         self._voice = None
         self._cancel = threading.Event()
+        self._sentences = queue.Queue()
         self._worker = ThreadPoolExecutor(max_workers=1)
         self._worker.submit(self._warm_up)
 
     def say(self, text):
-        """Start talking. The finished signal arrives at the end, unless stop() is called."""
+        """Say one thing. The finished signal arrives at the end, unless stop() is called."""
+        self.start()
+        self.add(text)
+        self.finish()
+
+    # For answers that arrive a sentence at a time: start(), add() as often as needed, finish()
+
+    def start(self):
         self.stop()
         self._cancel = threading.Event()
-        self._worker.submit(self._run, text, self._cancel)
+        self._sentences = queue.Queue()
+        self._worker.submit(self._run, self._sentences, self._cancel)
+
+    def add(self, text):
+        self._sentences.put(text)
+
+    def finish(self):
+        self._sentences.put(None)
 
     def stop(self):
         self._cancel.set()
+        self._sentences.put(None)  # wakes it up if it was waiting for the next sentence
 
     def _warm_up(self):
         try:
@@ -53,10 +70,10 @@ class Speaker(QObject):
             download_voice(VOICE, folder)
         self._voice = PiperVoice.load(folder / f"{VOICE}.onnx")
 
-    def _run(self, text, cancel):
+    def _run(self, sentences, cancel):
         try:
             self._load()
-            self._play(text, cancel)
+            self._play(sentences, cancel)
         except Exception as error:
             if not cancel.is_set():
                 self.failed.emit(f"I couldn't speak: {error}")
@@ -66,17 +83,22 @@ class Speaker(QObject):
         finally:
             self.level = 0.0
 
-    def _play(self, text, cancel):
+    def _play(self, sentences, cancel):
         rate = self._voice.config.sample_rate
         block = int(rate * BLOCK_SECONDS)
         with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as stream:
-            # Long answers arrive a sentence at a time, so talking starts right away.
-            for sentence in self._voice.synthesize(text):
-                sound = sentence.audio_float_array.astype(np.float32)
-                for start in range(0, len(sound), block):
+            # Go through the sentences as they arrive, until finish() adds a None.
+            for text in iter(sentences.get, None):
+                for piece in self._make_sound(text, block):
                     if cancel.is_set():
                         stream.abort()
                         return
-                    piece = sound[start : start + block]
                     self.level = min(1.0, float(np.sqrt(np.mean(piece**2))) * 5)
                     stream.write(piece)
+                self.level = 0.0
+
+    def _make_sound(self, text, block):
+        for part in self._voice.synthesize(text):
+            sound = part.audio_float_array.astype(np.float32)
+            for start in range(0, len(sound), block):
+                yield sound[start : start + block]

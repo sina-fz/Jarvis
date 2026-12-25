@@ -3,3 +3,4 @@ numpy==2.5.5
 faster-whisper==1.2.1
 sounddevice==0.5.6
 piper-tts==1.9.2
+claude-agent-sdk==0.2.205

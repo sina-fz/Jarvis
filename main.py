@@ -3,9 +3,11 @@
 import signal
 import sys
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from jarvis.assistant import Assistant
+from jarvis.brain import Brain
 from jarvis.caption import Caption
 from jarvis.hotkey import Hotkey
 from jarvis.listener import Listener
@@ -25,7 +27,8 @@ def main():
 
     orb = Orb()
     speaker = Speaker()
-    assistant = Assistant(orb, Caption(orb), Listener(), Transcriber(), speaker)
+    brain = Brain()
+    assistant = Assistant(orb, Caption(orb), Listener(), Transcriber(), speaker, brain)
     orb.clicked.connect(assistant.on_click)
 
     tray = Tray(app, orb)
@@ -34,6 +37,10 @@ def main():
 
     # Make Ctrl+C in the terminal close Jarvis too.
     signal.signal(signal.SIGINT, lambda *_: app.quit())
+    # Python only notices Ctrl+C while running Python code, so run a little of it regularly.
+    heartbeat = QTimer()
+    heartbeat.timeout.connect(lambda: None)
+    heartbeat.start(250)
 
     hotkey = Hotkey()
     hotkey.pressed.connect(assistant.toggle)
@@ -45,6 +52,7 @@ def main():
     exit_code = app.exec()
     hotkey.unregister()
     speaker.stop()
+    brain.close()
     return exit_code
 
 
