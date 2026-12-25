@@ -65,6 +65,7 @@ class AliveOrb:
         self._flow = 0.0  # drives all the shape changes; runs faster with more energy
         self._spin = 0.0
         self._energy = 0.0
+        self._glow = 1.0
 
         rng = np.random.default_rng(7)
 
@@ -166,7 +167,8 @@ class AliveOrb:
         self._fader_step = np.linspace(0, 1, FADER_POINTS, dtype=np.float32)
         self._fader_light = 0.6 * np.sin(np.pi * self._fader_step).clip(0) ** 0.7
 
-    def advance(self, step, spin, energy):
+    def advance(self, step, spin, energy, glow):
+        self._glow = glow
         self._energy = energy
         self._flow += step * (0.5 + 2.0 * energy)
         self._spin += step * spin
@@ -307,7 +309,7 @@ class AliveOrb:
         # Each fader glows, disappears completely, then comes back
         glow = np.sin(self._flow * 0.7 + self._fader_phase).clip(0) ** 1.5
         light = np.concatenate([light, (glow * self._fader_light).ravel()])
-        light = light * nearness * inside * self._scale**2  # sharper screens have more, smaller pixels
+        light = light * self._glow * nearness * inside * self._scale**2  # sharper screens have more, smaller pixels
         corner = top * size + left
         where = np.concatenate([corner, corner + 1, corner + size, corner + size + 1])
         amount = np.concatenate([

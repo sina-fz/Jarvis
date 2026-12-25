@@ -1,0 +1,184 @@
+"""The conductor: decides what Jarvis does when, and keeps the orb in step.
+
+away       the orb is hidden and the microphone is off
+waiting    the orb is up, listening only for "Hey Jarvis"
+checking   something sounded like "Hey Jarvis"; making sure
+listening  in a conversation, and it's your turn
+thinking   working out what you said
+speaking   Jarvis is talking
+"""
+
+import random
+
+from PySide6.QtCore import QObject, QTimer
+
+from jarvis import phrases
+from jarvis.listener import PAUSE, TALK, WAKE
+
+QUIET_MINUTES = 5  # after this long without a word, ask "is that all?"
+ANSWER_SECONDS = 60  # and if nobody answers that, go back to waiting
+LEVEL_MS = 33  # how often the orb reacts to a voice
+
+ORB_STATES = {"listening": "listening", "thinking": "thinking", "speaking": "speaking"}
+
+
+class Assistant(QObject):
+    def __init__(self, orb, caption, listener, transcriber, speaker):
+        super().__init__()
+        self.mode = "away"
+        self._orb = orb
+        self._caption = caption
+        self._listener = listener
+        self._transcriber = transcriber
+        self._speaker = speaker
+        self._after_speaking = None  # what to do once Jarvis stops talking
+        self._asked_if_done = False
+
+        listener.woke.connect(self._on_woke)
+        listener.heard.connect(self._on_heard)
+        transcriber.finished.connect(self._on_text)
+        speaker.finished.connect(self._on_spoken)
+        for part in (listener, transcriber, speaker):
+            part.failed.connect(self._on_error)
+
+        self._quiet_timer = QTimer(self)
+        self._quiet_timer.setSingleShot(True)
+        self._quiet_timer.timeout.connect(self._on_quiet)
+
+        self._level_timer = QTimer(self)
+        self._level_timer.timeout.connect(self._update_level)
+
+    # What you can do
+
+    def toggle(self):
+        """The hotkey: bring Jarvis up, or send it away."""
+        if self.mode == "away":
+            self._come_up()
+        else:
+            self._go_away()
+
+    def on_click(self):
+        if self.mode in ("waiting", "checking"):
+            self._greet()
+        elif self.mode == "speaking":  # a click cuts Jarvis off
+            self._speaker.stop()
+            self._on_spoken()
+
+    # Moving between modes
+
+    def _set_mode(self, mode):
+        self.mode = mode
+        self._orb.set_state(ORB_STATES.get(mode, "idle"))
+
+    def _come_up(self):
+        self._orb.show()
+        try:
+            self._listener.start()
+        except Exception as error:
+            self._set_mode("no microphone")
+            self._show_error(f"I can't use the microphone: {error}")
+            return
+        self._level_timer.start(LEVEL_MS)
+        self._wait()
+
+    def _go_away(self):
+        self._listener.stop()
+        self._speaker.stop()
+        self._quiet_timer.stop()
+        self._level_timer.stop()
+        self._orb.set_level(None)
+        self._set_mode("away")
+        self._caption.hide()
+        self._orb.hide()
+
+    def _wait(self):
+        self._quiet_timer.stop()
+        self._asked_if_done = False
+        self._set_mode("waiting")
+        self._listener.set_mode(WAKE)
+
+    def _greet(self):
+        self._say(random.choice(phrases.GREETINGS), then=self._listen)
+
+    def _listen(self):
+        self._set_mode("listening")
+        self._listener.set_mode(TALK)
+        seconds = ANSWER_SECONDS if self._asked_if_done else QUIET_MINUTES * 60
+        self._quiet_timer.start(int(seconds * 1000))
+
+    def _say(self, text, then):
+        self._quiet_timer.stop()
+        self._listener.set_mode(PAUSE)  # so Jarvis doesn't hear itself
+        self._after_speaking = then
+        self._set_mode("speaking")
+        print(f"Jarvis: {text}", flush=True)
+        self._speaker.say(text)
+
+    # What happens along the way
+
+    def _on_woke(self, audio):
+        if self.mode == "waiting":
+            self._set_mode("checking")
+            self._transcriber.transcribe("wake", audio)
+
+    def _on_heard(self, audio):
+        if self.mode == "listening":
+            self._set_mode("thinking")
+            self._transcriber.transcribe("speech", audio)
+
+    def _on_text(self, purpose, text):
+        if purpose == "wake" and self.mode == "checking":
+            if phrases.is_wake_phrase(text):
+                self._greet()
+            else:
+                self._wait()
+        elif purpose == "speech" and self.mode == "thinking":
+            self._respond(text)
+
+    def _respond(self, text):
+        if not text:  # just a noise, so carry on without restarting the quiet timer
+            time_left = self._quiet_timer.remainingTime()
+            self._listen()
+            if time_left > 0:
+                self._quiet_timer.start(time_left)
+            return
+
+        print(f"You: {text}", flush=True)
+        was_asked, self._asked_if_done = self._asked_if_done, False
+        if phrases.is_goodbye(text) or (was_asked and phrases.is_yes(text)):
+            self._say(phrases.GOODBYE, then=self._wait)
+        elif was_asked and phrases.is_no(text):
+            self._say(phrases.KEEP_GOING, then=self._listen)
+        else:
+            # Step 4 replaces this with a real answer from Claude.
+            self._say(f"I heard: {text}", then=self._listen)
+
+    def _on_spoken(self):
+        if self.mode == "speaking":
+            self._after_speaking()
+
+    def _on_quiet(self):
+        if self.mode != "listening":
+            return
+        if self._listener.hearing_speech:  # you just started talking, so don't interrupt
+            self._quiet_timer.start(5000)
+        elif self._asked_if_done:
+            self._wait()
+        else:
+            self._asked_if_done = True
+            self._say(phrases.CHECK_IN, then=self._listen)
+
+    def _update_level(self):
+        voices = {"listening": self._listener, "speaking": self._speaker}
+        voice = voices.get(self.mode)
+        self._orb.set_level(voice.level if voice else None)
+
+    def _on_error(self, message):
+        self._show_error(message)
+        if self.mode in ("checking", "listening", "thinking", "speaking"):
+            self._wait()
+
+    def _show_error(self, message):
+        print(message, flush=True)
+        if self._orb.isVisible():
+            self._caption.show_text(message)

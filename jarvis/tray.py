@@ -1,6 +1,6 @@
 """The small Jarvis icon near the clock, with its right-click menu."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QActionGroup, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
@@ -22,13 +22,15 @@ def make_icon():
 
 
 class Tray(QSystemTrayIcon):
+    toggled = Signal()
+
     def __init__(self, app, orb):
         super().__init__(make_icon())
         self.orb = orb
         self.setToolTip("Jarvis")
 
         self.menu = QMenu()
-        self.menu.addAction("Show / hide orb", self.toggle_orb)
+        self.menu.addAction("Show / hide Jarvis (Ctrl+Alt+J)", self.toggled.emit)
         self._add_look_menu()
         self.menu.addSeparator()
         self.menu.addAction("Quit Jarvis", app.quit)
@@ -43,6 +45,3 @@ class Tray(QSystemTrayIcon):
             action.setChecked(name == DEFAULT_LOOK)
             self.looks.addAction(action)
         self.looks.triggered.connect(lambda action: self.orb.set_look(action.text()))
-
-    def toggle_orb(self):
-        self.orb.setVisible(not self.orb.isVisible())

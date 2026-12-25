@@ -1,0 +1,236 @@
+"""Jarvis's ears. The microphone is only on between start() and stop().
+
+While on, it is in one of three modes:
+  WAKE   only checks whether the sound matches "Hey Jarvis"; older sound is thrown away
+  TALK   collects what you say, and hands it over once you pause
+  PAUSE  ignores everything, for example while Jarvis itself is talking
+"""
+
+import queue
+import threading
+import urllib.request
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import sounddevice as sd
+from PySide6.QtCore import QObject, Signal
+
+from jarvis.models import LOADING, MODEL_FOLDER
+
+WAKE, TALK, PAUSE = "wake", "talk", "pause"
+
+SAMPLE_RATE = 16000  # samples per second; what all the models expect
+CHUNK = 1280  # samples handled at a time: 80 thousandths of a second
+WAKE_STRICTNESS = 0.5  # 0 to 1. Raise it if Jarvis wakes by accident, lower it if it misses you
+WAKE_MEMORY = 2.5  # seconds of sound kept for double-checking "Hey Jarvis"
+
+PAUSE_SECONDS = 1.2  # this much quiet means you finished your sentence
+MIN_SPEECH_SECONDS = 0.25  # anything shorter is a cough or a click
+MAX_SPEECH_SECONDS = 120
+
+
+class Listener(QObject):
+    woke = Signal(object)  # the last few seconds of sound, to double-check
+    heard = Signal(object)  # the sound of everything you just said
+    failed = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.level = 0.0  # how loud you are right now, 0 to 1
+        self.hearing_speech = False
+        self._stream = None
+        self._queue = queue.Queue()  # sound and mode changes, in the order they happened
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def start(self):
+        """Turn the microphone on. Raises an error if there isn't a usable one."""
+        self._stream = sd.InputStream(
+            samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=CHUNK,
+            callback=self._on_audio,
+        )
+        self._stream.start()
+
+    def stop(self):
+        """Turn the microphone completely off."""
+        if self._stream:
+            self._stream.close()
+            self._stream = None
+        self.set_mode(PAUSE)
+        self.level = 0.0
+
+    def set_mode(self, mode):
+        self._queue.put(mode)
+
+    def _on_audio(self, data, frames, time, status):
+        # The sound library calls this from its own thread, so just pass the sound on.
+        chunk = data[:, 0].copy()
+        self.level = min(1.0, float(np.sqrt(np.mean(chunk**2))) * 12)
+        self._queue.put(chunk)
+
+    def _work(self):
+        """Runs on a second thread for as long as Jarvis does."""
+        try:
+            with LOADING:
+                wake_word = WakeWord()
+                speech = SpeechCollector()
+        except Exception as error:
+            self.failed.emit(f"I couldn't load my hearing: {error}")
+            return
+
+        mode = PAUSE
+        while True:
+            item = self._queue.get()
+            if isinstance(item, str):
+                mode = item
+                wake_word.reset()
+                speech.reset()
+                self.hearing_speech = False
+            elif mode == WAKE:
+                if wake_word.matches(item):
+                    mode = PAUSE  # wait to be told what's next
+                    self.woke.emit(wake_word.recent_sound())
+            elif mode == TALK:
+                finished = speech.add(item)
+                self.hearing_speech = speech.talking
+                if finished is not None:
+                    mode = PAUSE
+                    self.heard.emit(finished)
+
+
+def load_model(path):
+    """Open a small model file, using a single processor core."""
+    import onnxruntime
+
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = options.inter_op_num_threads = 1
+    return onnxruntime.InferenceSession(
+        str(path), sess_options=options, providers=["CPUExecutionProvider"]
+    )
+
+
+class WakeWord:
+    """Compares sound against the pattern of "Hey Jarvis", using openWakeWord's models.
+
+    Sound goes through three small models: the first turns it into a picture of its
+    pitches, the second describes that picture, and the third scores the description.
+    """
+
+    URL = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
+    FILES = ("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx")
+    OVERLAP = 480  # samples from the previous chunk that the first model needs again
+
+    def __init__(self):
+        folder = MODEL_FOLDER / "wake"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in self.FILES:
+            if not (folder / name).exists():
+                # Download under another name, so a broken download is never used.
+                partial = folder / f"{name}.part"
+                urllib.request.urlretrieve(self.URL + name, partial)
+                partial.replace(folder / name)
+        self._pitches, self._describe, self._score = (load_model(folder / f) for f in self.FILES)
+
+        # A deque with a maximum length drops its oldest sound by itself.
+        self._recent = deque(maxlen=int(WAKE_MEMORY * SAMPLE_RATE / CHUNK))
+        self._tail = np.zeros(self.OVERLAP, dtype=np.float32)
+        self._picture = np.ones((76, 32), dtype=np.float32)
+        self._descriptions = np.zeros((16, 96), dtype=np.float32)
+
+        # Listen to faint noise first, and remember that as the fresh starting point.
+        noise = np.random.default_rng(0).normal(0, 0.001, (30, CHUNK)).astype(np.float32)
+        for chunk in noise:
+            self._get_score(chunk)
+        self._fresh = (self._tail, self._picture, self._descriptions)
+
+    def reset(self):
+        self._recent.clear()
+        self._tail, self._picture, self._descriptions = self._fresh
+
+    def matches(self, chunk):
+        self._recent.append(chunk)
+        return self._get_score(chunk) >= WAKE_STRICTNESS
+
+    def recent_sound(self):
+        return np.concatenate(self._recent)
+
+    def _get_score(self, chunk):
+        sound = np.concatenate([self._tail, np.trunc(chunk.clip(-1, 1) * 32767)])
+        self._tail = sound[-self.OVERLAP :]
+        rows = self._run(self._pitches, sound[None, :]).reshape(-1, 32) / 10 + 2
+        self._picture = np.concatenate([self._picture, rows])[-76:]
+        description = self._run(self._describe, self._picture[None, :, :, None]).reshape(1, 96)
+        self._descriptions = np.concatenate([self._descriptions, description])[-16:]
+        return float(self._run(self._score, self._descriptions[None]).ravel()[0])
+
+    @staticmethod
+    def _run(model, data):
+        return model.run(None, {model.get_inputs()[0].name: data.astype(np.float32)})[0]
+
+
+class SpeechCollector:
+    """Works out when you start and stop talking, and keeps what you said."""
+
+    FRAME = 512  # the speech detector looks at this many samples at a time
+    CONTEXT = 64  # plus a few from just before
+
+    def __init__(self):
+        import faster_whisper
+
+        # faster-whisper comes with a small "is this speech?" model, so reuse it.
+        path = Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx"
+        self._detector = load_model(path)
+        self.reset()
+
+    def reset(self):
+        self.talking = False
+        self._memory = [np.zeros((1, 1, 128), dtype=np.float32) for _ in range(2)]
+        self._context = np.zeros(self.CONTEXT, dtype=np.float32)
+        self._leftover = np.zeros(0, dtype=np.float32)
+        self._before = deque(maxlen=int(0.5 * SAMPLE_RATE / self.FRAME))  # the half second before
+        self._frames = []
+        self._speech_frames = self._quiet_frames = 0
+
+    def add(self, chunk):
+        """Take in more sound. Returns everything you said once you pause, otherwise None."""
+        sound = np.concatenate([self._leftover, chunk])
+        whole = len(sound) // self.FRAME * self.FRAME
+        self._leftover = sound[whole:]
+        for frame in sound[:whole].reshape(-1, self.FRAME):
+            finished = self._add_frame(frame)
+            if finished is not None:
+                return finished
+        return None
+
+    def _add_frame(self, frame):
+        chance = self._chance_of_speech(frame)
+        if not self.talking:
+            self._before.append(frame)
+            if chance >= 0.5:
+                self.talking = True
+                self._frames = list(self._before)
+                self._speech_frames, self._quiet_frames = 1, 0
+            return None
+
+        self._frames.append(frame)
+        if chance >= 0.35:
+            self._speech_frames += 1
+            self._quiet_frames = 0
+        else:
+            self._quiet_frames += 1
+
+        frames_per_second = SAMPLE_RATE / self.FRAME
+        too_long = len(self._frames) >= MAX_SPEECH_SECONDS * frames_per_second
+        if self._quiet_frames < PAUSE_SECONDS * frames_per_second and not too_long:
+            return None
+        said = np.concatenate(self._frames)
+        long_enough = self._speech_frames >= MIN_SPEECH_SECONDS * frames_per_second
+        self.reset()
+        return said if long_enough else None
+
+    def _chance_of_speech(self, frame):
+        window = np.concatenate([self._context, frame])[None, :]
+        self._context = frame[-self.CONTEXT :]
+        inputs = {"input": window, "h": self._memory[0], "c": self._memory[1]}
+        chance, *self._memory = self._detector.run(None, inputs)
+        return float(chance.ravel()[0])

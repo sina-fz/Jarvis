@@ -23,7 +23,7 @@ from jarvis.orb_art import (
 
 ACTIVE_FRAME_MS = 33  # about 30 frames per second
 IDLE_FRAME_MS = 50  # slower when idle, to save battery
-FADE_SECONDS = 0.5  # how long a color change takes
+FADE_SECONDS = 1.0  # how long a color change takes
 # How dark the glass behind the Alive look is, up to 1. This is too faint to see, but at
 # 0 Windows would send clicks between the glowing parts to whatever is behind the orb.
 ALIVE_GLASS = 0.02
@@ -35,7 +35,8 @@ class Motion:
 
     spin: float  # how fast everything turns
     pulse: float  # how fast the core breathes
-    energy: float  # how far sparks shoot out of the ring, 0 to 1
+    energy: float  # how lively it is, 0 to 1
+    glow: float = 1.0  # how bright it is; only the Alive look uses this
 
     def blend(self, target, amount):
         """Return a motion part of the way from this one to the target."""
@@ -46,7 +47,7 @@ class Motion:
 # state name -> (color from orb_art.PALETTES, motion)
 STATES = {
     "idle": ("gold", Motion(spin=0.25, pulse=1.5, energy=0.1)),
-    "listening": ("green", Motion(spin=0.5, pulse=4.0, energy=0.6)),
+    "listening": ("gold", Motion(spin=0.4, pulse=3.0, energy=0.25, glow=1.5)),
     "thinking": ("purple", Motion(spin=2.5, pulse=7.0, energy=0.3)),
     "speaking": ("blue", Motion(spin=0.7, pulse=5.0, energy=1.0)),
 }
@@ -61,6 +62,7 @@ class Orb(QWidget):
         self._old_state = "idle"  # what we are fading away from
         self._fade = 1.0  # 0 shows the old state, 1 shows the current one
         self._motion = STATES["idle"][1]
+        self._level = None  # how loud the voice is, or None when nobody is talking
         self._time = 0.0
         self._spin = 0.0
         self._pulse = 0.0
@@ -82,7 +84,7 @@ class Orb(QWidget):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate)
-        self._timer.start(IDLE_FRAME_MS)
+        self._timer.setInterval(IDLE_FRAME_MS)
 
     def set_look(self, name):
         """Switch to one of the looks in orb_art.LOOKS."""
@@ -104,9 +106,9 @@ class Orb(QWidget):
         self._timer.setInterval(IDLE_FRAME_MS if state == "idle" else ACTIVE_FRAME_MS)
         self.update()
 
-    def next_state(self):
-        names = list(STATES)
-        self.set_state(names[(names.index(self.state) + 1) % len(names)])
+    def set_level(self, level):
+        """Make the orb follow a voice: 0 is silent, 1 is loud, None is nobody talking."""
+        self._level = level
 
     def _move_to_right_edge(self):
         area = QGuiApplication.primaryScreen().availableGeometry()
@@ -116,11 +118,14 @@ class Orb(QWidget):
         step = self._timer.interval() / 1000
         self._fade = min(1.0, self._fade + step / FADE_SECONDS)
         self._motion = self._motion.blend(STATES[self.state][1], 0.12)
+        if self._level is not None:
+            # Follow the voice quickly, so the orb jumps when you speak.
+            self._motion.energy += (0.2 + self._level - self._motion.energy) * 0.4
         self._time += step
         self._spin += self._motion.spin * step
         self._pulse += self._motion.pulse * step
         if self._alive:
-            self._alive.advance(step, self._motion.spin, self._motion.energy)
+            self._alive.advance(step, self._motion.spin, self._motion.energy, self._motion.glow)
         self.update()
 
     def paintEvent(self, event):
@@ -181,6 +186,14 @@ class Orb(QWidget):
                 pen.setStyle(Qt.PenStyle.DotLine)
             painter.setPen(pen)
             painter.drawLine(polar(angle, RING + 4), polar(angle, RING + 4 + length))
+
+    # Don't spend any power animating while hidden
+
+    def showEvent(self, event):
+        self._timer.start()
+
+    def hideEvent(self, event):
+        self._timer.stop()
 
     # Drag to move the orb; a press without dragging counts as a click.
 

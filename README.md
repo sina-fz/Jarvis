@@ -19,13 +19,20 @@ The Python environment lives outside this folder so OneDrive doesn't sync thousa
 & "$env:LOCALAPPDATA\Jarvis\venv\Scripts\python.exe" main.py
 ```
 
-Right-click the tray icon near the clock to hide the orb or quit.
+- **Ctrl+Alt+J** brings Jarvis up, and pressing it again sends it away.
+- Say **"Hey Jarvis"** or click the orb to start a conversation.
+- Say **"That's all"** to end it. Clicking while Jarvis talks cuts it off.
+
+If you can see the orb, the microphone is on. If you can't, it's off.
+
+The first run downloads the speech, voice and wake word models. After that, hearing and talking
+happen on your own computer. Right-click the tray icon to change the look or quit.
 
 ## Roadmap
 
 - [x] 1. Orb and tray icon
-- [ ] 2. Hold a hotkey to record, and turn speech into text
-- [ ] 3. Open apps and websites, and search the web
-- [ ] 4. Connect Claude for everything else
-- [ ] 5. Speak replies out loud
-- [ ] 6. "Hey Jarvis" wake word and mute
+- [x] 2. Turn speech into text
+- [x] 3. "Hey Jarvis", a voice, and conversations
+- [ ] 4. Connect Claude for real answers
+- [ ] 5. Open apps and websites, and search the web
+- [ ] 6. Start with Windows, and use less power
