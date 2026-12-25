@@ -1,9 +1,9 @@
-"""The menu of actions Claude can choose from. The actions themselves are in actions.py."""
+"""The menu of actions Claude can choose from. They're in actions.py and memory.py."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
-from jarvis import actions
+from jarvis import actions, memory
 
 SERVER = "jarvis"
 
@@ -55,6 +55,18 @@ MENU = [
         "open_file",
         "Open a file or folder that find_files found.",
         {"number": {"type": "integer", "description": "Its number in the find_files list"}}, {}, actions.open_file,
+    ),
+    (
+        "remember",
+        "Save a lasting fact about the user for future conversations.",
+        {"fact": _text("One short sentence that makes sense on its own, with any date written in full")},
+        {"replaces": {"type": "integer", "description": "The number of an old fact that this one updates"}},
+        memory.remember,
+    ),
+    (
+        "forget",
+        "Delete facts you remember about the user, when they ask you to.",
+        {"numbers": {"type": "array", "items": {"type": "integer"}, "minItems": 1}}, {}, memory.forget,
     ),
 ]
 

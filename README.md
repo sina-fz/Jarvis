@@ -38,6 +38,17 @@ Jarvis can also do things for you:
 - **"Set the volume to 30"**, **"mute"**, **"pause the music"**, **"next song"**.
 - **"Find my resume and open it"** searches your folders by file name.
 
+Jarvis has two memories:
+
+- **Overall:** lasting things you tell it, like "call me Sir" or "my sister is visiting in January".
+  It saves these by itself, or when you say **"remember that..."**. Ask **"what do you remember about
+  me?"**, or say **"forget that"**. They're kept in `%LOCALAPPDATA%\Jarvis\memory.txt`, which you can
+  open and edit.
+- **Session:** what you talked about since you brought Jarvis up with Ctrl+Alt+J. It lasts through
+  "that's all", is never saved, and is gone when you send Jarvis away.
+
+Both are sent to Claude at the start of each conversation, so don't store passwords in there.
+
 It can only use the fixed list of actions in `jarvis/tools.py`. It can't run commands, or delete,
 send or buy anything. Programs and scripts it finds are shown in their folder, never opened.
 

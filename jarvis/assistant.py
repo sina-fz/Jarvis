@@ -92,7 +92,7 @@ class Assistant(QObject):
         self._listener.stop()
         self._speaker.stop()
         self._question = None
-        self._brain.end()
+        self._brain.leave()
         self._quiet_timer.stop()
         self._level_timer.stop()
         self._orb.set_level(None)
