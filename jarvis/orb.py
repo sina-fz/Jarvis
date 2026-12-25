@@ -1,20 +1,48 @@
-"""The glowing orb that floats at the edge of the screen."""
+"""The glowing hologram orb that floats at the edge of the screen."""
 
 import math
+from dataclasses import astuple, dataclass
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRadialGradient
+from PySide6.QtGui import QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
-SIZE = 120  # window size in pixels; the glow fades out inside it
-FRAME_MS = 33  # about 30 frames per second
+from jarvis.orb_art import (
+    DEFAULT_STYLE,
+    PALETTES,
+    RING,
+    SIZE,
+    STYLES,
+    heat_color,
+    make_layers,
+    polar,
+)
 
-# state name -> (color, how fast it pulses, how strongly it pulses)
+ACTIVE_FRAME_MS = 33  # about 30 frames per second
+IDLE_FRAME_MS = 50  # slower when idle, to save battery
+FADE_SECONDS = 0.5  # how long a color change takes
+
+
+@dataclass
+class Motion:
+    """How the orb moves in one state."""
+
+    spin: float  # how fast everything turns
+    pulse: float  # how fast the core breathes
+    energy: float  # how far sparks shoot out of the ring, 0 to 1
+
+    def blend(self, target, amount):
+        """Return a motion part of the way from this one to the target."""
+        pairs = zip(astuple(self), astuple(target))
+        return Motion(*(a + (b - a) * amount for a, b in pairs))
+
+
+# state name -> (color from orb_art.PALETTES, motion)
 STATES = {
-    "idle": ("#3aa0ff", 1.5, 0.04),
-    "listening": ("#2ee6a6", 5.0, 0.12),
-    "thinking": ("#b07cff", 8.0, 0.08),
-    "speaking": ("#ffb347", 6.0, 0.15),
+    "idle": ("gold", Motion(spin=0.25, pulse=1.5, energy=0.1)),
+    "listening": ("green", Motion(spin=0.5, pulse=4.0, energy=0.6)),
+    "thinking": ("purple", Motion(spin=2.5, pulse=7.0, energy=0.3)),
+    "speaking": ("blue", Motion(spin=0.7, pulse=5.0, energy=1.0)),
 }
 
 
@@ -24,7 +52,12 @@ class Orb(QWidget):
     def __init__(self):
         super().__init__()
         self.state = "idle"
-        self._phase = 0.0
+        self._old_state = "idle"  # what we are fading away from
+        self._fade = 1.0  # 0 shows the old state, 1 shows the current one
+        self._motion = STATES["idle"][1]
+        self._time = 0.0
+        self._spin = 0.0
+        self._pulse = 0.0
         self._press_pos = None
         self._dragging = False
 
@@ -39,14 +72,27 @@ class Orb(QWidget):
         self.setFixedSize(SIZE, SIZE)
         self._move_to_right_edge()
 
+        self.set_style(DEFAULT_STYLE)
+
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate)
-        self._timer.start(FRAME_MS)
+        self._timer.start(IDLE_FRAME_MS)
+
+    def set_style(self, name):
+        """Repaint the orb in one of the looks from orb_art.STYLES."""
+        scale = QGuiApplication.primaryScreen().devicePixelRatio()
+        self._style = STYLES[name]
+        self._layers = {p: make_layers(p, scale, self._style) for p in PALETTES}
+        self.update()
 
     def set_state(self, state):
         if state not in STATES:
             raise ValueError(f"Unknown orb state: {state}")
-        self.state = state
+        if state == self.state:
+            return
+        self._old_state, self.state = self.state, state
+        self._fade = 0.0
+        self._timer.setInterval(IDLE_FRAME_MS if state == "idle" else ACTIVE_FRAME_MS)
         self.update()
 
     def next_state(self):
@@ -58,39 +104,68 @@ class Orb(QWidget):
         self.move(area.right() - SIZE, area.center().y() - SIZE // 2)
 
     def _animate(self):
-        self._phase += STATES[self.state][1] * FRAME_MS / 1000
+        step = self._timer.interval() / 1000
+        self._fade = min(1.0, self._fade + step / FADE_SECONDS)
+        self._motion = self._motion.blend(STATES[self.state][1], 0.12)
+        self._time += step
+        self._spin += self._motion.spin * step
+        self._pulse += self._motion.pulse * step
         self.update()
 
     def paintEvent(self, event):
-        color_name, _, strength = STATES[self.state]
-        color = QColor(color_name)
-        center = QPointF(SIZE / 2, SIZE / 2)
-        pulse = 1 + strength * math.sin(self._phase)
-
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(SIZE / 2, SIZE / 2)  # makes (0, 0) the middle of the orb
 
-        # Soft outer glow
-        glow_radius = SIZE * 0.42 * pulse
-        glow = QRadialGradient(center, glow_radius)
-        inner, outer = QColor(color), QColor(color)
-        inner.setAlpha(150)
-        outer.setAlpha(0)
-        glow.setColorAt(0.4, inner)
-        glow.setColorAt(1.0, outer)
-        painter.setBrush(glow)
-        painter.drawEllipse(center, glow_radius, glow_radius)
+        self._draw_layer(painter, self._layers["gold"]["backdrop"])
+        # From here on, overlapping light adds up instead of covering.
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+        if self._fade < 1:
+            self._draw_hologram(painter, STATES[self._old_state][0], 1 - self._fade)
+        self._draw_hologram(painter, STATES[self.state][0], self._fade)
 
-        # Solid core, with the highlight slightly up and to the left
-        core_radius = SIZE * 0.22 * pulse
-        highlight = center - QPointF(core_radius * 0.3, core_radius * 0.3)
-        core = QRadialGradient(highlight, core_radius * 1.4)
-        core.setColorAt(0.0, color.lighter(170))
-        core.setColorAt(0.5, color)
-        core.setColorAt(1.0, color.darker(220))
-        painter.setBrush(core)
-        painter.drawEllipse(center, core_radius, core_radius)
+    def _draw_hologram(self, painter, palette, opacity):
+        layers = self._layers[palette]
+        turn = math.degrees(self._spin)
+        beat = 1 + 0.08 * math.sin(self._pulse)
+        flicker = 0.75 + 0.15 * math.sin(self._time * 9) * math.sin(self._time * 5.3)
+
+        if "clouds" in layers:
+            drift = self._time * 4
+            self._draw_layer(painter, layers["clouds"], drift + turn * 0.3, opacity=opacity)
+            self._draw_layer(painter, layers["clouds"], 140 - drift, opacity=opacity * 0.7)
+        self._draw_layer(painter, layers["ring"], turn * 0.4, opacity=opacity)
+        self._draw_layer(painter, layers["swirl"], -turn, opacity=opacity)
+        self._draw_layer(painter, layers["streaks"], opacity=opacity * flicker)
+        # The same tangle twice, turning opposite ways, looks like it is churning.
+        self._draw_layer(painter, layers["core"], turn * 1.7, beat, opacity)
+        self._draw_layer(painter, layers["core"], -turn * 1.2, beat * 0.7, opacity * 0.7)
+        self._draw_sparks(painter, palette, opacity)
+
+    @staticmethod
+    def _draw_layer(painter, pixmap, degrees=0.0, zoom=1.0, opacity=1.0):
+        painter.save()
+        painter.setOpacity(opacity)
+        painter.rotate(degrees)
+        painter.scale(zoom, zoom)
+        painter.drawPixmap(QPointF(-SIZE / 2, -SIZE / 2), pixmap)
+        painter.restore()
+
+    def _draw_sparks(self, painter, palette, opacity):
+        painter.setOpacity(opacity)
+        for i in range(56):
+            angle = math.tau * i / 56 + self._spin * 0.4
+            if self._style.lopsided:
+                angle += 0.12 * math.sin(i * 12.9)  # uneven spacing
+            # Overlapping waves give an uneven, voice-like movement.
+            wave = abs(math.sin(i * 1.9 + self._time * 6) * math.sin(i * 0.7 - self._time * 4))
+            length = 26 * self._motion.energy * wave
+            pen = QPen(heat_color(palette, 0.4 + 0.5 * wave, 200), 1.3)
+            if self._style.dotted:
+                pen.setStyle(Qt.PenStyle.DotLine)
+            painter.setPen(pen)
+            painter.drawLine(polar(angle, RING + 4), polar(angle, RING + 4 + length))
 
     # Drag to move the orb; a press without dragging counts as a click.
 
