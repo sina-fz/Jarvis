@@ -1,15 +1,17 @@
 """Jarvis's ears. The microphone is only on between start() and stop().
 
-While on, it is in one of three modes:
+While on, it is in one of four modes:
   WAKE   only checks whether the sound matches "Hey Jarvis"; older sound is thrown away
   TALK   collects what you say, and hands it over once you pause
-  PAUSE  ignores everything, for example while Jarvis itself is talking
+  OVER   the same while Jarvis is talking, with Jarvis's own voice taken out
+  PAUSE  ignores everything
 """
 
 import queue
 import shutil
 import ssl
 import threading
+import time
 import urllib.request
 from collections import deque
 
@@ -20,33 +22,43 @@ from PySide6.QtCore import QObject, Signal
 
 from jarvis.models import LOADING, MODEL_FOLDER
 
-WAKE, TALK, PAUSE = "wake", "talk", "pause"
+WAKE, TALK, OVER, PAUSE = "wake", "talk", "over", "pause"
 
 SAMPLE_RATE = 16000  # samples per second; what all the models expect
 CHUNK = 1280  # samples handled at a time: 80 thousandths of a second
-WAKE_STRICTNESS = 0.5  # 0 to 1. Raise it if Jarvis wakes by accident, lower it if it misses you
+WAKE_STRICTNESS = 0.35  # 0 to 1. Raise it if Jarvis wakes by accident, lower it if it misses you
+WAKE_EXTRA = 0.24  # seconds to keep listening after a match, so the end of "Jarvis" isn't cut off
 WAKE_MEMORY = 2.5  # seconds of sound kept for double-checking "Hey Jarvis"
 
 PAUSE_SECONDS = 1.2  # this much quiet means you finished your sentence
 MIN_SPEECH_SECONDS = 0.25  # anything shorter is a cough or a click
 MAX_SPEECH_SECONDS = 120
 
+# While Jarvis is talking
+INTERRUPT_SECONDS = 0.19  # this much speech makes Jarvis pause. Raise it if it pauses too easily
+INTERRUPT_PAUSE_SECONDS = 0.7  # this much quiet, and Jarvis checks what you said
+CLOCK_CORRECTION = 0.02  # how quickly to follow the microphone's clock; slow evens out hiccups
+
 
 class Listener(QObject):
     woke = Signal(object)  # the last few seconds of sound, to double-check
     heard = Signal(object)  # the sound of everything you just said
+    interrupted = Signal()  # you started talking while Jarvis was
     failed = Signal(str)
 
-    def __init__(self):
+    def __init__(self, echo):
         super().__init__()
         self.level = 0.0  # how loud you are right now, 0 to 1
         self.hearing_speech = False
+        self._echo = echo
         self._stream = None
-        self._queue = queue.Queue()  # sound and mode changes, in the order they happened
+        self._heard_until = 0.0  # when the newest sound ended
+        self._queue = queue.Queue()  # (sound, when it started) and mode changes, in order
         threading.Thread(target=self._work, daemon=True).start()
 
     def start(self):
         """Turn the microphone on. Raises an error if there isn't a usable one."""
+        self._echo.start_over()
         self._stream = sd.InputStream(
             samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=CHUNK,
             callback=self._on_audio,
@@ -64,11 +76,15 @@ class Listener(QObject):
     def set_mode(self, mode):
         self._queue.put(mode)
 
-    def _on_audio(self, data, frames, time, status):
+    def _on_audio(self, data, frames, _, status):
         # The sound library calls this from its own thread, so just pass the sound on.
         chunk = data[:, 0].copy()
         self.level = min(1.0, float(np.sqrt(np.mean(chunk**2))) * 12)
-        self._queue.put(chunk)
+        # Sound arrives a little early or late, so go by how much there has been.
+        length = len(chunk) / SAMPLE_RATE
+        error = time.monotonic() - (self._heard_until + length)
+        self._heard_until += length + error * (CLOCK_CORRECTION if abs(error) < 0.2 else 1)
+        self._queue.put((chunk, self._heard_until - length))
 
     def _work(self):
         """Runs on a second thread for as long as Jarvis does."""
@@ -81,20 +97,44 @@ class Listener(QObject):
             return
 
         mode = PAUSE
+        extra = None  # after "Hey Jarvis": how many more chunks to collect
+        told = False  # whether interrupted was sent already
         while True:
             item = self._queue.get()
             if isinstance(item, str):
-                mode = item
+                # If you're already talking when Jarvis finishes, keep what you've said so far.
+                if not (mode == OVER and item == TALK):
+                    speech.reset()
+                    self.hearing_speech = told = False
+                mode, extra = item, None
                 wake_word.reset()
-                speech.reset()
-                self.hearing_speech = False
-            elif mode == WAKE:
-                if wake_word.matches(item):
+                speech.patience = INTERRUPT_PAUSE_SECONDS if mode == OVER else PAUSE_SECONDS
+                speech.shortest = INTERRUPT_SECONDS if mode == OVER else MIN_SPEECH_SECONDS
+                continue
+
+            chunk, when = item
+            if mode == WAKE:
+                matched = wake_word.matches(chunk)
+                if extra is not None:
+                    extra -= 1
+                elif matched:
+                    extra = round(WAKE_EXTRA * SAMPLE_RATE / CHUNK)
+                if extra == 0:
                     mode = PAUSE  # wait to be told what's next
                     self.woke.emit(wake_word.recent_sound())
-            elif mode == TALK:
-                finished = speech.add(item)
+                continue
+            cleaned = self._echo.clean(chunk, when)  # always, so it knows your room by the time it matters
+            if mode == TALK:
+                finished = speech.add(chunk)
                 self.hearing_speech = speech.talking
+                if finished is not None:
+                    mode = PAUSE
+                    self.heard.emit(finished)
+            elif mode == OVER and self._echo.ready:
+                finished = speech.add(cleaned)
+                if not told and speech.seconds >= INTERRUPT_SECONDS:
+                    told = True
+                    self.interrupted.emit()
                 if finished is not None:
                     mode = PAUSE
                     self.heard.emit(finished)
@@ -194,6 +234,8 @@ class SpeechCollector:
         path = MODEL_FOLDER / "speech" / "silero_vad_v6.onnx"
         download(self.URL, path)
         self._detector = load_model(path)
+        self.patience = PAUSE_SECONDS  # this much quiet means you finished
+        self.shortest = MIN_SPEECH_SECONDS
         self.reset()
 
     def reset(self):
@@ -204,6 +246,11 @@ class SpeechCollector:
         self._before = deque(maxlen=int(0.5 * SAMPLE_RATE / self.FRAME))  # the half second before
         self._frames = []
         self._speech_frames = self._quiet_frames = 0
+
+    @property
+    def seconds(self):
+        """How long you've been talking, without the pauses."""
+        return self._speech_frames * self.FRAME / SAMPLE_RATE
 
     def add(self, chunk):
         """Take in more sound. Returns everything you said once you pause, otherwise None."""
@@ -235,10 +282,10 @@ class SpeechCollector:
 
         frames_per_second = SAMPLE_RATE / self.FRAME
         too_long = len(self._frames) >= MAX_SPEECH_SECONDS * frames_per_second
-        if self._quiet_frames < PAUSE_SECONDS * frames_per_second and not too_long:
+        if self._quiet_frames < self.patience * frames_per_second and not too_long:
             return None
         said = np.concatenate(self._frames)
-        long_enough = self._speech_frames >= MIN_SPEECH_SECONDS * frames_per_second
+        long_enough = self._speech_frames >= self.shortest * frames_per_second
         self.reset()
         return said if long_enough else None
 

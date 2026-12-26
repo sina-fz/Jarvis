@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from jarvis.assistant import Assistant
 from jarvis.brain import Brain
 from jarvis.caption import Caption
+from jarvis.echo import EchoRemover
 from jarvis.hotkey import Hotkey
 from jarvis.listener import Listener
 from jarvis.orb import Orb
@@ -26,9 +27,10 @@ def main():
     app.setQuitOnLastWindowClosed(False)
 
     orb = Orb()
-    speaker = Speaker()
+    echo = EchoRemover()
+    speaker = Speaker(echo)
     brain = Brain()
-    assistant = Assistant(orb, Caption(orb), Listener(), Transcriber(), speaker, brain)
+    assistant = Assistant(orb, Caption(orb), Listener(echo), Transcriber(), speaker, brain)
     orb.clicked.connect(assistant.on_click)
 
     tray = Tray(app, orb)

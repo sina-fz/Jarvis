@@ -15,6 +15,7 @@ from jarvis.models import LOADING
 from jarvis.voice import SAMPLE_RATE, Voice, split_opening
 
 BLOCK = SAMPLE_RATE // 20  # sound is played in small pieces, so it can stop quickly
+REWIND = SAMPLE_RATE // 2  # after a pause, go back half a second, so no words are lost
 
 # This voice is made only a little faster than it's spoken, so if Jarvis started talking right
 # away, it would run out in the middle of an answer. Instead it works out how long to hold back
@@ -30,9 +31,11 @@ class Answer:
 
     def __init__(self):
         self.sentences = queue.Queue()  # text that has arrived; None means that was all
-        self.sounds = queue.Queue()  # sound that's ready to play; None means that was all
+        self.sounds = queue.Queue()  # (text, sound) that's ready to play; None means that was all
         self.start_at = 0.0  # don't play anything before this time
+        self.played_until = 0.0  # when the sound that was handed to the speakers ends
         self.cancel = threading.Event()
+        self.paused = threading.Event()
 
 
 class Speaker(QObject):
@@ -40,9 +43,11 @@ class Speaker(QObject):
     finished = Signal()
     failed = Signal(str)
 
-    def __init__(self):
+    def __init__(self, echo):
         super().__init__()
         self.level = 0.0  # how loud Jarvis is right now, 0 to 1
+        self.saying = ""  # the sentence you're hearing now
+        self._echo = echo
         self._voice = None
         self._ready = {}  # sounds made ahead of time, for the phrases Jarvis says a lot
         self._work = 0.06  # seconds it takes to make the sound of one letter; measured as it goes
@@ -64,6 +69,7 @@ class Speaker(QObject):
     def start(self):
         self.stop()
         self._answer = Answer()
+        self.saying = ""
         self._maker.submit(self._make, self._answer)
         self._player.submit(self._play, self._answer)
 
@@ -78,6 +84,13 @@ class Speaker(QObject):
         self._answer.sentences.put(None)  # wakes it up if it was waiting for the next sentence
         if self._voice:
             self._voice.cancel()
+
+    def pause(self):
+        """Go quiet, but remember where it was."""
+        self._answer.paused.set()
+
+    def resume(self):
+        self._answer.paused.clear()
 
     # Everything below runs on the two other threads
 
@@ -126,7 +139,8 @@ class Speaker(QObject):
                 if answer.cancel.is_set() or not waiting:
                     return
 
-                sound = self._make_one(waiting.popleft())
+                text = waiting.popleft()
+                sound = self._make_one(text)
                 if not len(sound):  # nothing to say, such as a lone emoji
                     continue
                 now = time.monotonic()
@@ -135,10 +149,10 @@ class Speaker(QObject):
                     answer.start_at = float("inf")
                 ahead += len(sound) / SAMPLE_RATE
                 self._plan_start(answer, ahead, ready_since, waiting, more)
-                answer.sounds.put(sound)
+                answer.sounds.put((text, sound))
         except Exception as error:
             answer.start_at = 0.0
-            answer.sounds.put(error)
+            answer.sounds.put(("", error))
         finally:
             answer.sounds.put(None)
 
@@ -169,28 +183,65 @@ class Speaker(QObject):
         cancel = answer.cancel
         try:
             with sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream:
+                self._settle(stream)
                 silent = True
-                while (sound := answer.sounds.get()) is not None:
+                while (item := answer.sounds.get()) is not None:
+                    text, sound = item
                     while time.monotonic() < answer.start_at and not cancel.is_set():
                         time.sleep(0.01)
                     if isinstance(sound, Exception):
                         raise sound
-                    if silent and not cancel.is_set():
+                    if cancel.is_set():
+                        return
+                    if silent:
                         self.started.emit()
                         silent = False
-                    for start in range(0, len(sound), BLOCK):
-                        if cancel.is_set():
-                            stream.abort()
-                            return
-                        piece = sound[start : start + BLOCK]
-                        self.level = min(1.0, float(np.sqrt(np.mean(piece**2))) * 5)
-                        stream.write(piece)
+                    self.saying = text
+                    self._play_one(sound, stream, answer)
                     self.level = 0.0
         except Exception as error:
             if not cancel.is_set():
                 self.failed.emit(f"I couldn't speak: {error}")
         else:
+            self._wait_while_paused(answer)
             if not cancel.is_set():
                 self.finished.emit()
         finally:
             self.level = 0.0
+
+    def _play_one(self, sound, stream, answer):
+        place = 0
+        while place < len(sound):
+            if answer.cancel.is_set() or answer.paused.is_set():
+                stream.abort()  # throws away what's about to be played, so it's quiet at once
+                self._echo.silenced()
+                self.level = 0.0
+                if answer.cancel.is_set():
+                    return
+                stream.start()
+                self._settle(stream)
+                self._wait_while_paused(answer)
+                if answer.cancel.is_set():
+                    return
+                answer.played_until = 0.0
+                place = max(0, place - REWIND)
+            piece = sound[place : place + BLOCK]
+            self.level = min(1.0, float(np.sqrt(np.mean(piece**2))) * 5)
+            when = max(answer.played_until, time.monotonic())
+            answer.played_until = when + len(piece) / SAMPLE_RATE
+            self._echo.played(piece, SAMPLE_RATE, when)
+            stream.write(piece)
+            place += BLOCK
+
+    @staticmethod
+    def _settle(stream):
+        """Let the short silence pass that the speakers always start with.
+
+        Without this, sound is sometimes heard 0.2 seconds later than other times, and then
+        echo.py can't recognize it as Jarvis's own voice.
+        """
+        time.sleep(stream.latency + 0.06)
+
+    def _wait_while_paused(self, answer):
+        while answer.paused.is_set() and not answer.cancel.is_set():
+            time.sleep(0.01)

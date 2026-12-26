@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from jarvis import actions, memory
 
 SERVER = "jarvis"
+END = "end_conversation"
 
 
 def _text(description):
@@ -14,6 +15,10 @@ def _text(description):
 
 def _choice(*options):
     return {"type": "string", "enum": list(options)}
+
+
+def _end_conversation():
+    return "It will end after your reply, so say a goodbye of a few words."
 
 
 # name, what Claude is told about it, what it needs, optional extras, and the function to run
@@ -68,6 +73,13 @@ MENU = [
         "Delete facts you remember about the user, when they ask you to.",
         {"numbers": {"type": "array", "items": {"type": "integer"}, "minItems": 1}}, {}, memory.forget,
     ),
+    (
+        END,
+        "Stop listening until the user calls you again. Use it only when they clearly say they're "
+        "finished talking to you, such as 'that's all for tonight', 'I don't need anything else' or "
+        "'talk to you later', even if it's a bit misheard. A simple 'thanks' isn't enough.",
+        {}, {}, _end_conversation,
+    ),
 ]
 
 BUILT_IN = ["WebSearch"]  # Claude's own web search, for answers it says out loud
@@ -78,7 +90,7 @@ def make_server(is_cancelled, on_done):
     """Package the menu for Claude.
 
     is_cancelled() is checked right before acting, so a click can still stop an action.
-    on_done() is called after each action that worked.
+    on_done(name) is called after each action that worked.
     """
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
@@ -108,7 +120,7 @@ def make_server(is_cancelled, on_done):
             print(f"Action: {name} {details}", flush=True)
             result, worked = await asyncio.get_running_loop().run_in_executor(worker, run, action, details)
             if worked:
-                on_done()
+                on_done(name)
             return {"content": [{"type": "text", "text": result}], "is_error": not worked}
 
         return handler

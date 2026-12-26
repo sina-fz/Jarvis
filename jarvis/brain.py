@@ -42,7 +42,9 @@ lists, headings, symbols, links or code. Answer in one to three short sentences 
 it part of the next one. For hard questions, lead with your answer and then the main reason.
 
 {NAME}'s words come from speech recognition, so some may be misheard. Go with the likeliest \
-meaning, and ask if you really can't tell.
+meaning, and ask if you really can't tell. {NAME} can also interrupt you, and then you'll see \
+what you were saying at that moment. If they ask you to go on, or the interruption makes no sense \
+at all, carry on from there without starting over.
 
 You can use your tools to open apps, websites and files, search the web, and control sound. \
 When {NAME} asks for one of those, just do it, then confirm in a few words. Never use a tool \
@@ -80,6 +82,7 @@ class Brain(QObject):
     sentence = Signal(int, str)
     finished = Signal(int)
     failed = Signal(int, str)
+    ending = Signal(int)  # you said you're finished, so the conversation ends after this answer
 
     def __init__(self):
         super().__init__()
@@ -112,10 +115,13 @@ class Brain(QObject):
         self.level = "light"
         self._add_job("begin")
 
-    def ask(self, text):
-        """Send a question. Returns its number; the answer arrives through the signals."""
+    def ask(self, text, cut_off=""):
+        """Send a question. Returns its number; the answer arrives through the signals.
+
+        cut_off is the sentence Jarvis was in the middle of, if you interrupted it.
+        """
         self._question += 1
-        self._add_job("ask", self._question, text, LEVELS[self.level])
+        self._add_job("ask", self._question, text, LEVELS[self.level], cut_off)
         return self._question
 
     def stop(self):
@@ -203,8 +209,10 @@ class Brain(QObject):
     def _is_cancelled(self):
         return self._current <= self._stopped
 
-    def _on_action(self):
+    def _on_action(self, name):
         self._acted = True
+        if name == tools.END:
+            self.ending.emit(self._current)
 
     async def _check_usage(self):
         """Ask how much of the session is used. This doesn't use any of it.
@@ -255,7 +263,7 @@ class Brain(QObject):
             except Exception:
                 pass  # it had just finished
 
-    async def _answer(self, number, text, model):
+    async def _answer(self, number, text, model, cut_off):
         if number <= self._stopped:
             return
         if time.time() < self._blocked_until:
@@ -272,7 +280,7 @@ class Brain(QObject):
                 if time.time() - self._checked_at > CHECK_SECONDS:
                     # Runs alongside the answer, so it doesn't slow you down
                     self._usage_check = asyncio.create_task(self._check_usage())
-                problem = await self._stream_answer(number, text)
+                problem = await self._stream_answer(number, text, cut_off)
         except TimeoutError:
             await self._disconnect()
             problem = "Sorry, that took too long, so I stopped."
@@ -290,12 +298,13 @@ class Brain(QObject):
         else:
             self.finished.emit(number)
 
-    async def _stream_answer(self, number, text):
+    async def _stream_answer(self, number, text, cut_off):
         """Pass the answer on one sentence at a time. Returns what went wrong, if anything."""
         from claude_agent_sdk import AssistantMessage, RateLimitEvent, ResultMessage, StreamEvent
 
         now = datetime.now().strftime("%A, %B %d, %Y, %I:%M %p")
-        await self._client.query(f"[It is {now}]\n{text}")
+        note = f'[{NAME} interrupted you while you were saying: "{cut_off}"]\n' if cut_off else ""
+        await self._client.query(f"[It is {now}]\n{note}{text}")
         memory.note(NAME, text)
 
         unfinished, problem, said_something, near_weekly_limit = "", None, False, False

@@ -1,6 +1,7 @@
 """What Jarvis says, and how it recognizes the few phrases that control it."""
 
 import re
+from difflib import SequenceMatcher
 
 NAME = "Sina"
 
@@ -16,11 +17,17 @@ SWITCHED = {
 FIXED = (*GREETINGS, GOODBYE, CHECK_IN, KEEP_GOING, *SWITCHED.values())  # everything above
 
 # Small words that may come before or after a control phrase
-_FILLER = r"(?:ok|okay|alright|all right|yes|yeah|yep|no|nope|and|well|so|hey|jarvis|thanks|thank you|bye|for now|for today|i think|i guess|so much|very much|please)"
+_FILLER = (
+    r"(?:ok|okay|alright|all right|yes|yeah|yep|no|nope|and|well|so|hey|jarvis|thanks|thank you|bye"
+    r"|for now|for today|i think|i guess|so much|very much|please|um|umm|uh|uhm|hmm|oh|actually|sorry"
+    r"|awesome|perfect|great|good|cool|nice|amazing|wonderful|sounds good|got it|i'm good|i'm done|man)"
+)
 _ENDINGS = (
     r"(?:(?:that's|thats|that is|that'll be|that will be|that would be) all(?: i (?:need|needed|want|wanted|have|had))?"
-    r"|that's it|(?:stop listening|go to sleep|mute yourself)(?: to me)?(?: now)?"
-    r"|thanks jarvis|thank you jarvis|bye jarvis|goodbye jarvis|goodbye|bye bye)"
+    r"|that's it|can't all|that all|that's al|that's old"  # the last four are how "that's all" can be misheard
+    r"|(?:stop listening|go to sleep|mute yourself)(?: to me)?(?: now)?"
+    r"|thanks jarvis|thank you jarvis|bye jarvis|goodbye jarvis|goodbye|bye bye"
+    r"|(?:talk to|see) you(?: later| soon| tomorrow| then)?)"
 )
 _YES = r"(?:yes|yeah|yep|yup|sure|i'm done|i am done|i'm good|that's right)"
 _NO = r"(?:no|nope|nah|not yet|wait|hold on|one second|give me a minute|i'm still thinking|i'm thinking)"
@@ -37,12 +44,83 @@ def _is_only(phrase, text):
 
 
 def is_wake_phrase(text):
-    text = _clean(text)
-    return text == "jarvis" or bool(re.search(r"\b(?:hey|hi|hello|ok|okay) jarvis\b", text))
+    """True for "Hey Jarvis", and for the ways it gets misheard, such as "Hey Javis" or "A Jarvis"."""
+    words = _clean(text).split()
+    for place, word in enumerate(words):
+        if not _sounds_like_jarvis(word, alone=len(words) <= 2):
+            continue
+        before = words[place - 1] if place else None
+        if before in ("hey", "hi", "hello", "ok", "okay") or len(words) == 1:
+            return True
+        # The start of "hey" is easily lost, but only trust that at the very beginning.
+        if place == 1 and before in ("a", "eh", "he", "hay", "k", "kay", "day", "they", "tay"):
+            return True
+    return False
+
+
+def _sounds_like_jarvis(word, alone):
+    if re.fullmatch(r"(?:j|ch|g)[aeo]+h?r?[vb]+[eiou]+r?[sz]?", word):  # javis, jervis, jobbers
+        return True
+    # Rougher guesses, such as "Hey Jaws", only count when nothing else was said.
+    close = word[0] == "j" and SequenceMatcher(None, word, "jarvis").ratio() >= 0.6
+    return alone and (close or word in ("jobs", "johns"))
 
 
 def is_goodbye(text):
     return _is_only(_ENDINGS, text)
+
+
+# While Jarvis is talking: small sounds that only show you're following, and ways to make it stop
+_FOLLOWING = (
+    r"(?:mhm|m h m|mm|mmm|hm|hmm|mm hmm|mmhmm|uh huh|um|uh|ah|oh|aha|ha|haha|huh|wow|yeah|yep|yes|yup|k|ok|okay|right"
+    r"|sure|true|cool|nice|good|great|awesome|amazing|perfect|wonderful|interesting|really|i see|got it)"
+)
+_STOPS = (
+    r"(?:stop(?: it| that| talking| there| now)?|(?:wait|hold on|hang on)(?: a (?:second|minute|sec|moment))?|pause"
+    r"|excuse me|sorry|pardon|enough|that's enough|quiet|be quiet|shush|shh|never mind|nevermind|cancel"
+    r"|one (?:second|sec|moment|minute)|hey|hello|listen|jarvis|javis)"
+)
+# Your first words can get garbled while Jarvis is still talking, as in "John is stop" or "Java Scott"
+_ENDS_WITH_STOP = r"(?!.*(?:n't|not|never) )(?:\S+ ){0,2}(?:stop|wait|hold on|hang on|excuse me)"
+_JARVIS_STOP = r"(?:jarvis|javis|java) s[tc]\S*(?: her)?"
+_REAL_WORDS = "bye|what|why|how|who|where|when|no|continue|again|repeat|next|louder|quieter|faster|slower"
+
+
+def is_only_following(text):
+    """True for "mhm" and "oh wow", which don't mean Jarvis should stop."""
+    return bool(re.fullmatch(rf"(?:{_FOLLOWING} ?)+", _clean(text)))
+
+
+def is_only_a_stop(text):
+    """True for "stop" and "oh sorry, excuse me", when nothing else was asked."""
+    stops = rf"(?:(?:{_FILLER}|can you|could you|just) )*(?:{_STOPS}(?: {_FILLER})* ?)+"
+    return is_wake_phrase(text) or bool(re.fullmatch(f"{stops}|{_ENDS_WITH_STOP}|{_JARVIS_STOP}", _clean(text)))
+
+
+def is_lone_word(text):
+    """True for a single unexpected word, which is most likely a garbled "stop", like "Starbucks"."""
+    return bool(re.fullmatch(rf"(?!(?:{_REAL_WORDS})$)\S+", _clean(text))) and not is_goodbye(text)
+
+
+def is_echo(text, saying):
+    """True if this is just what Jarvis was saying, picked up by the microphone."""
+    heard, spoken = _clean(text).split(), _clean(saying).split()
+    match = SequenceMatcher(None, heard, spoken, autojunk=False).find_longest_match()
+    return bool(heard) and (match.size == len(heard) or match.size >= max(3, 0.6 * len(heard)))
+
+
+def is_only_a_pause(text):
+    """True for sounds people make before they start, such as "So, um"."""
+    return bool(re.fullmatch(r"(?:(?:um|umm|uh|uhm|hmm|so|and|well|like) ?)+", _clean(text)))
+
+
+def trails_off(text):
+    """True if you seem to be in the middle of a sentence, such as "Can you look for, uh"."""
+    words = _clean(text).split()
+    if not words or words[-1] in ("um", "umm", "uh", "uhm", "hmm"):
+        return bool(words)
+    unfinished = ("and", "but", "or", "because", "the", "a", "an", "my", "to", "for", "of", "with", "from")
+    return words[-1] in unfinished and not text.rstrip().endswith(("?", "!"))
 
 
 def is_yes(text):

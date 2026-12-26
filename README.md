@@ -23,6 +23,16 @@ The Python environment lives outside this folder so OneDrive doesn't sync thousa
 - Say **"Hey Jarvis"** or click the orb to start a conversation.
 - Say **"That's all"** or **"stop listening"**, or click the orb again, to end it. After that Jarvis
   ignores everything until the next "Hey Jarvis" or click.
+- **Talk over it** to interrupt. It goes quiet as soon as you speak, then works out what you said:
+  - "Stop", "wait" or "oh sorry, excuse me": it drops the answer and listens.
+  - A new question: it answers that instead.
+  - "Mhm", "okay" or a cough: it carries on where it left off.
+  - "Go on" after stopping it: it picks the answer up again.
+
+To hear you while it's talking, Jarvis takes its own voice out of what the microphone picks up. It
+learns how your room sounds first, so for about the first 3 seconds of talking after you bring it up,
+only a click interrupts it. If its voice is much louder than yours, it can miss a short word: say it
+again, click, or turn the volume down. All of this happens on your computer.
 
 Ask it anything. Every conversation starts on Claude's lightest model to save usage:
 
@@ -62,7 +72,8 @@ If you can see the orb, the microphone is on. If you can't, it's off.
 
 The first run downloads the speech, voice and wake word models (about 1 GB). After that, hearing and
 talking happen on your own computer. Right-click the tray icon to change the look or quit.
-To change the voice or how fast it talks, edit `MIX` and `SPEED` in `jarvis/voice.py`.
+To change the voice or how fast it talks, edit `MIX` and `SPEED` in `jarvis/voice.py`. If it stops
+too easily when you make a noise, raise `INTERRUPT_SECONDS` in `jarvis/listener.py`.
 
 ## Roadmap
 
