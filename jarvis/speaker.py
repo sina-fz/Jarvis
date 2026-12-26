@@ -47,6 +47,7 @@ class Speaker(QObject):
         super().__init__()
         self.level = 0.0  # how loud Jarvis is right now, 0 to 1
         self.saying = ""  # the sentence you're hearing now
+        self.said_before = ""  # and the one before it
         self._echo = echo
         self._voice = None
         self._ready = {}  # sounds made ahead of time, for the phrases Jarvis says a lot
@@ -69,7 +70,7 @@ class Speaker(QObject):
     def start(self):
         self.stop()
         self._answer = Answer()
-        self.saying = ""
+        self.saying = self.said_before = ""
         self._maker.submit(self._make, self._answer)
         self._player.submit(self._play, self._answer)
 
@@ -184,6 +185,7 @@ class Speaker(QObject):
         try:
             with sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream:
                 self._settle(stream)
+                self._echo.speakers_started()
                 silent = True
                 while (item := answer.sounds.get()) is not None:
                     text, sound = item
@@ -196,7 +198,7 @@ class Speaker(QObject):
                     if silent:
                         self.started.emit()
                         silent = False
-                    self.saying = text
+                    self.said_before, self.saying = self.saying, text
                     self._play_one(sound, stream, answer)
                     self.level = 0.0
         except Exception as error:
@@ -223,6 +225,7 @@ class Speaker(QObject):
                 self._wait_while_paused(answer)
                 if answer.cancel.is_set():
                     return
+                self._echo.speakers_started()
                 answer.played_until = 0.0
                 place = max(0, place - REWIND)
             piece = sound[place : place + BLOCK]

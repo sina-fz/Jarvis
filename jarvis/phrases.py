@@ -70,9 +70,10 @@ def is_goodbye(text):
     return _is_only(_ENDINGS, text)
 
 
-# While Jarvis is talking: small sounds that only show you're following, and ways to make it stop
+# While Jarvis is talking: small sounds that only show you're following, and ways to make it stop.
+# A single letter is a mumbled "okay" or "mhm".
 _FOLLOWING = (
-    r"(?:mhm|m h m|mm|mmm|hm|hmm|mm hmm|mmhmm|uh huh|um|uh|ah|oh|aha|ha|haha|huh|wow|yeah|yep|yes|yup|k|ok|okay|right"
+    r"(?:mhm|\b[a-z]\b|mm|mmm|hm|hmm|mm hmm|mmhmm|uh huh|um|uh|ah|oh|aha|ha|haha|huh|wow|yeah|yep|yes|yup|ok|okay|right"
     r"|sure|true|cool|nice|good|great|awesome|amazing|perfect|wonderful|interesting|really|i see|got it)"
 )
 _STOPS = (
@@ -104,9 +105,16 @@ def is_lone_word(text):
 
 def is_echo(text, saying):
     """True if this is just what Jarvis was saying, picked up by the microphone."""
-    heard, spoken = _clean(text).split(), _clean(saying).split()
-    match = SequenceMatcher(None, heard, spoken, autojunk=False).find_longest_match()
-    return bool(heard) and (match.size == len(heard) or match.size >= max(3, 0.6 * len(heard)))
+    heard, spoken = _clean(text), _clean(saying)
+    words = heard.split()
+    match = SequenceMatcher(None, words, spoken.split(), autojunk=False).find_longest_match()
+    if words and (match.size == len(words) or match.size >= max(3, 0.6 * len(words))):
+        return True
+    # Some words may be garbled, such as "plate for copies off" for "place four copies of"
+    pieces = SequenceMatcher(None, heard, spoken, autojunk=False).get_matching_blocks()
+    same = [piece for piece in pieces if piece.size >= 3]
+    close = same and same[-1].b + same[-1].size - same[0].b <= 1.3 * len(heard)
+    return len(words) >= 3 and bool(close) and sum(piece.size for piece in same) >= 0.7 * len(heard)
 
 
 def is_only_a_pause(text):

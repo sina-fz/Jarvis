@@ -191,7 +191,8 @@ class Assistant(QObject):
         saying = self._speaker.saying
         # A word like "yes" or "London" is an answer if Jarvis was asking something.
         asking = saying.endswith("?")
-        ignore = not asking and (phrases.is_only_following(text) or phrases.is_echo(text, saying))
+        just_said = f"{self._speaker.said_before} {saying}"
+        ignore = not asking and (phrases.is_only_following(text) or phrases.is_echo(text, just_said))
         goodbye = phrases.is_goodbye(text)
         stop = phrases.is_only_a_stop(text) and not goodbye
         if not text:

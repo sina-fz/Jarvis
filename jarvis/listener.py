@@ -37,7 +37,7 @@ MAX_SPEECH_SECONDS = 120
 # While Jarvis is talking
 INTERRUPT_SECONDS = 0.19  # this much speech makes Jarvis pause. Raise it if it pauses too easily
 INTERRUPT_PAUSE_SECONDS = 0.7  # this much quiet, and Jarvis checks what you said
-CLOCK_CORRECTION = 0.02  # how quickly to follow the microphone's clock; slow evens out hiccups
+YOUR_SHARE = 0.5  # 0 to 1: how loud you have to be next to Jarvis. Raise it if Jarvis hears itself
 
 
 class Listener(QObject):
@@ -52,13 +52,14 @@ class Listener(QObject):
         self.hearing_speech = False
         self._echo = echo
         self._stream = None
-        self._heard_until = 0.0  # when the newest sound ended
+        self._clock = Clock()
         self._queue = queue.Queue()  # (sound, when it started) and mode changes, in order
         threading.Thread(target=self._work, daemon=True).start()
 
     def start(self):
         """Turn the microphone on. Raises an error if there isn't a usable one."""
         self._echo.start_over()
+        self._clock = Clock()
         self._stream = sd.InputStream(
             samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=CHUNK,
             callback=self._on_audio,
@@ -80,11 +81,7 @@ class Listener(QObject):
         # The sound library calls this from its own thread, so just pass the sound on.
         chunk = data[:, 0].copy()
         self.level = min(1.0, float(np.sqrt(np.mean(chunk**2))) * 12)
-        # Sound arrives a little early or late, so go by how much there has been.
-        length = len(chunk) / SAMPLE_RATE
-        error = time.monotonic() - (self._heard_until + length)
-        self._heard_until += length + error * (CLOCK_CORRECTION if abs(error) < 0.2 else 1)
-        self._queue.put((chunk, self._heard_until - length))
+        self._queue.put((chunk, self._clock.start_of(len(chunk) / SAMPLE_RATE, time.monotonic())))
 
     def _work(self):
         """Runs on a second thread for as long as Jarvis does."""
@@ -98,14 +95,16 @@ class Listener(QObject):
 
         mode = PAUSE
         extra = None  # after "Hey Jarvis": how many more chunks to collect
+        yours = False  # whether the talking is loud enough to be you, and not a leftover of Jarvis
         told = False  # whether interrupted was sent already
         while True:
             item = self._queue.get()
             if isinstance(item, str):
                 # If you're already talking when Jarvis finishes, keep what you've said so far.
-                if not (mode == OVER and item == TALK):
+                if not (mode == OVER and item == TALK and yours):
                     speech.reset()
-                    self.hearing_speech = told = False
+                    self.hearing_speech = False
+                yours = told = False
                 mode, extra = item, None
                 wake_word.reset()
                 speech.patience = INTERRUPT_PAUSE_SECONDS if mode == OVER else PAUSE_SECONDS
@@ -130,14 +129,43 @@ class Listener(QObject):
                 if finished is not None:
                     mode = PAUSE
                     self.heard.emit(finished)
-            elif mode == OVER and self._echo.ready:
+            elif mode == OVER:
                 finished = speech.add(cleaned)
-                if not told and speech.seconds >= INTERRUPT_SECONDS:
-                    told = True
-                    self.interrupted.emit()
-                if finished is not None:
+                if finished is not None and told:
                     mode = PAUSE
                     self.heard.emit(finished)
+                yours = speech.talking and (yours or self._echo.ready and self._echo.share_left >= YOUR_SHARE)
+                if yours and not told and speech.seconds >= INTERRUPT_SECONDS:
+                    told = True
+                    self.interrupted.emit()
+
+
+class Clock:
+    """Works out when each piece of microphone sound was recorded.
+
+    Pieces arrive a little early or late, so it goes by how much sound there has been. But Windows
+    sometimes drops a bit, such as when Jarvis starts talking. Then every piece after that is late
+    by the same amount, and it has to catch up at once, or echo.py stops recognizing Jarvis.
+    """
+
+    HICCUP = 0.03  # seconds: differences smaller than this are normal
+
+    def __init__(self):
+        self._until = None  # when the newest piece ended
+        self._late = deque(maxlen=3)
+
+    def start_of(self, length, now):
+        """Returns when a piece that has just arrived started. Both are in seconds."""
+        if self._until is None:
+            self._until = now - length
+        self._until += length
+        self._late.append(now - self._until)
+        same = len(self._late) == 3 and max(self._late) - min(self._late) < self.HICCUP
+        missing = min(self._late, key=abs)
+        if same and abs(missing) > self.HICCUP:
+            self._until += missing
+            self._late.clear()
+        return self._until - length
 
 
 def download(url, path):

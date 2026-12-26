@@ -30,9 +30,10 @@ The Python environment lives outside this folder so OneDrive doesn't sync thousa
   - "Go on" after stopping it: it picks the answer up again.
 
 To hear you while it's talking, Jarvis takes its own voice out of what the microphone picks up. It
-learns how your room sounds first, so for about the first 3 seconds of talking after you bring it up,
-only a click interrupts it. If its voice is much louder than yours, it can miss a short word: say it
-again, click, or turn the volume down. All of this happens on your computer.
+works out by itself how your room, speakers or headphones sound, so there's nothing to set up. While
+it does that, only a click interrupts it: about the first 4 seconds of talking after you bring it up,
+and the first second or two of every answer. If its voice is louder than yours, it can miss a short
+word: say it again, click, or turn the volume down. All of this happens on your computer.
 
 Ask it anything. Every conversation starts on Claude's lightest model to save usage:
 
@@ -73,7 +74,7 @@ If you can see the orb, the microphone is on. If you can't, it's off.
 The first run downloads the speech, voice and wake word models (about 1 GB). After that, hearing and
 talking happen on your own computer. Right-click the tray icon to change the look or quit.
 To change the voice or how fast it talks, edit `MIX` and `SPEED` in `jarvis/voice.py`. If it stops
-too easily when you make a noise, raise `INTERRUPT_SECONDS` in `jarvis/listener.py`.
+too easily, raise `YOUR_SHARE` (how loud you have to be next to Jarvis) in `jarvis/listener.py`.
 
 ## Roadmap
 
