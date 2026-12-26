@@ -1,5 +1,6 @@
 """Plays Jarvis's voice. Making the sound happens in voice.py."""
 
+import gc
 import queue
 import threading
 import time
@@ -57,13 +58,33 @@ class Speaker(QObject):
         # One thread makes the sound while the other plays it, so there are no gaps.
         self._maker = ThreadPoolExecutor(max_workers=1)
         self._player = ThreadPoolExecutor(max_workers=1)
+
+    def wake_up(self):
+        """Load the voice ahead of time, so Jarvis can start talking sooner."""
         self._maker.submit(self._warm_up)
+
+    def rest(self):
+        """Give the voice's memory back. It loads again when it's needed."""
+        self._maker.submit(self._unload)
 
     def say(self, text):
         """Say one thing. The finished signal arrives at the end, unless stop() is called."""
         self.start()
         self.add(text)
         self.finish()
+
+    def find_devices(self):
+        """Look again for speakers and microphones, because you may have plugged in headphones.
+
+        Only call this while the microphone is off: it would cut off anything that's using sound.
+        """
+        idle = self._player.submit(lambda: None)
+        try:
+            idle.result(timeout=1)
+        except TimeoutError:  # still playing something, so keep what it knows
+            return
+        sd._terminate()
+        sd._initialize()
 
     # For answers that arrive a sentence at a time: start(), add() as often as needed, finish()
 
@@ -83,8 +104,9 @@ class Speaker(QObject):
     def stop(self):
         self._answer.cancel.set()
         self._answer.sentences.put(None)  # wakes it up if it was waiting for the next sentence
-        if self._voice:
-            self._voice.cancel()
+        voice = self._voice
+        if voice:
+            voice.cancel()
 
     def pause(self):
         """Go quiet, but remember where it was."""
@@ -104,12 +126,19 @@ class Speaker(QObject):
             return
         self._prepare(phrases.FIXED)
 
+    def _unload(self):
+        self._voice = None
+        gc.collect()
+
     def _load(self):
         if not self._voice:
             self._voice = Voice()
 
     def _prepare(self, waiting, tries=20):
         """Make one phrase, then get back in line for the rest, so real answers go first."""
+        waiting = [text for text in waiting if text not in self._ready]
+        if not waiting:
+            return
         text, *waiting = waiting
         try:
             self._ready[text] = self._make_one(text)
@@ -125,7 +154,6 @@ class Speaker(QObject):
         ready_since = 0.0  # when the first of that sound was ready
         more = True
         try:
-            self._load()
             while True:
                 # Take everything that has arrived, and only wait if there's nothing else to do.
                 while more and not (waiting and answer.sentences.empty()):
@@ -173,6 +201,7 @@ class Speaker(QObject):
     def _make_one(self, text):
         sound = self._ready.get(text)
         if sound is None:
+            self._load()
             began = time.monotonic()
             sound = self._voice.speak(text)
             if len(text) > 10:  # very short ones say little about the speed

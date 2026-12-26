@@ -4,6 +4,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
 from jarvis import actions, memory
+from jarvis.problems import report
 
 SERVER = "jarvis"
 END = "end_conversation"
@@ -104,7 +105,8 @@ def make_server(is_cancelled, on_done):
         except actions.ActionError as problem:
             return str(problem), False
         except Exception as error:
-            print(f"Action failed: {error}", flush=True)
+            # Only what kind of error it was, because the rest could include your file names
+            report(f"{action.__name__} failed: {type(error).__name__}")
             return "That didn't work.", False
 
     def make_tool(name, description, needs, extras, action):

@@ -1,5 +1,6 @@
 """Turns recorded speech into text, on this computer."""
 
+import gc
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -27,14 +28,24 @@ class Transcriber(QObject):
         self._model = None
         # The work happens on a second thread, so the orb keeps moving meanwhile.
         self._worker = ThreadPoolExecutor(max_workers=1)
+
+    def wake_up(self):
+        """Load the model ahead of time, so the first request isn't slow."""
         self._worker.submit(self._warm_up)
+
+    def rest(self):
+        """Give the model's memory back. It loads again when it's needed."""
+        self._worker.submit(self._unload)
 
     def transcribe(self, purpose, audio):
         """Start turning audio into text. The answer arrives through a signal."""
         self._worker.submit(self._run, purpose, audio)
 
+    def _unload(self):
+        self._model = None
+        gc.collect()
+
     def _warm_up(self):
-        """Load the model at startup, so the first request isn't slow."""
         try:
             with LOADING:
                 self._load()

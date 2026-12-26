@@ -7,15 +7,18 @@ usage low, because whole old chats aren't sent again.
 
 import asyncio
 import re
+import subprocess
 import threading
 import time
 from datetime import datetime
+from functools import partial
 
 from PySide6.QtCore import QObject, Signal
 
 from jarvis import actions, memory, tools
 from jarvis.models import LOADING, MODEL_FOLDER
 from jarvis.phrases import NAME
+from jarvis.problems import report
 
 # From lightest to strongest. Every conversation starts on the first one.
 LEVELS = {
@@ -153,7 +156,10 @@ class Brain(QObject):
 
     async def _work(self):
         with LOADING:
+            import anyio
             import claude_agent_sdk  # noqa: F401  (slow the first time, so do it at startup)
+        # Claude runs as a separate program. Without this, it would open a black window.
+        anyio.open_process = partial(anyio.open_process, creationflags=subprocess.CREATE_NO_WINDOW)
         threading.Thread(target=self._load_apps, daemon=True).start()
         while True:
             job, *details = await self._jobs.get()
@@ -177,7 +183,7 @@ class Brain(QObject):
         try:
             actions.load_apps()
         except Exception as error:  # opening an app will try again
-            print(f"I couldn't list your apps: {error}", flush=True)
+            report(f"I couldn't list your apps: {error!r}")
 
     async def _connect(self):
         from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
@@ -228,7 +234,7 @@ class Brain(QObject):
                 resets_at = datetime.fromisoformat(session["resets_at"]).timestamp()
                 self._update_usage(session["utilization"], resets_at)
         except Exception as error:
-            print(f"I couldn't check your Claude usage: {error!r}", flush=True)
+            report(f"I couldn't check your Claude usage: {error!r}")
 
     def _update_usage(self, used, resets_at):
         self._used, self._resets_at = used, resets_at
@@ -285,7 +291,7 @@ class Brain(QObject):
             await self._disconnect()
             problem = "Sorry, that took too long, so I stopped."
         except Exception as error:
-            print(f"Claude error: {error}", flush=True)
+            report(f"Claude error: {error!r}")
             await self._disconnect()
             problem = "Sorry, I couldn't reach Claude. Check your internet connection."
         finally:

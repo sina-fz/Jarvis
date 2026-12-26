@@ -15,11 +15,13 @@ from PySide6.QtCore import QObject, QTimer
 
 from jarvis import phrases
 from jarvis.listener import OVER, PAUSE, TALK, WAKE
+from jarvis.problems import report
 
 QUIET_MINUTES = 5  # after this long without a word, ask "is that all?"
 ANSWER_SECONDS = 60  # and if nobody answers that, go back to waiting
 FINISH_SECONDS = 4  # if you stop in the middle of a sentence, wait this long for the rest
 LEVEL_MS = 33  # how often the orb reacts to a voice
+REST_MINUTES = 10  # after being away this long, give back the memory for hearing and talking
 
 ORB_STATES = {
     "listening": "listening", "thinking": "thinking", "speaking": "speaking", "interrupted": "listening",
@@ -62,6 +64,10 @@ class Assistant(QObject):
         self._quiet_timer.setSingleShot(True)
         self._quiet_timer.timeout.connect(self._on_quiet)
 
+        self._rest_timer = QTimer(self)
+        self._rest_timer.setSingleShot(True)
+        self._rest_timer.timeout.connect(self._rest)
+
         self._level_timer = QTimer(self)
         self._level_timer.timeout.connect(self._update_level)
 
@@ -70,9 +76,27 @@ class Assistant(QObject):
     def toggle(self):
         """The hotkey: bring Jarvis up, or send it away."""
         if self.mode == "away":
-            self._come_up()
+            self.come_up()
         else:
             self._go_away()
+
+    def come_up(self):
+        """Show the orb and turn the microphone on, unless Jarvis is up already."""
+        if self.mode != "away":
+            return
+        self._orb.show()
+        self._rest_timer.stop()
+        self._transcriber.wake_up()  # first, because "Hey Jarvis" needs it
+        self._speaker.wake_up()
+        try:
+            self._speaker.find_devices()
+            self._listener.start()
+        except Exception as error:
+            self._set_mode("no microphone")
+            self._show_error(f"I can't use the microphone: {error}")
+            return
+        self._level_timer.start(LEVEL_MS)
+        self._wait()
 
     def on_click(self):
         """Click to start talking, and click again to end it, whatever Jarvis is doing."""
@@ -88,17 +112,6 @@ class Assistant(QObject):
         self.mode = mode
         self._orb.set_state(ORB_STATES.get(mode, "idle"))
 
-    def _come_up(self):
-        self._orb.show()
-        try:
-            self._listener.start()
-        except Exception as error:
-            self._set_mode("no microphone")
-            self._show_error(f"I can't use the microphone: {error}")
-            return
-        self._level_timer.start(LEVEL_MS)
-        self._wait()
-
     def _go_away(self):
         self._listener.stop()
         self._speaker.stop()
@@ -110,6 +123,11 @@ class Assistant(QObject):
         self._set_mode("away")
         self._caption.hide()
         self._orb.hide()
+        self._rest_timer.start(REST_MINUTES * 60_000)
+
+    def _rest(self):
+        self._transcriber.rest()
+        self._speaker.rest()
 
     def _wait(self):
         self._quiet_timer.stop()
@@ -316,6 +334,6 @@ class Assistant(QObject):
             self._wait()
 
     def _show_error(self, message):
-        print(message, flush=True)
+        report(message)
         if self._orb.isVisible():
             self._caption.show_text(message)

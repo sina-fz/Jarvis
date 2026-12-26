@@ -19,6 +19,25 @@ The Python environment lives outside this folder so OneDrive doesn't sync thousa
 & "$env:LOCALAPPDATA\Jarvis\venv\Scripts\python.exe" main.py
 ```
 
+Opening Jarvis yourself shows the orb and turns the microphone on right away.
+
+After that you don't need the terminal. Right-click the Jarvis icon near the clock (it may be behind
+the **^** arrow) and tick what you want:
+
+- **Show in the Start menu**: open Jarvis like any other app.
+- **Start with Windows**: Jarvis starts by itself when you sign in. It stays hidden with the microphone
+  off until you press Ctrl+Alt+J.
+
+### Turning it off
+
+- **Send it away:** Ctrl+Alt+J. The microphone is off, but Jarvis is ready for the next time.
+- **Turn it off completely:** right-click the icon and choose **Quit Jarvis**.
+- **Stop it from starting with Windows:** untick the box, or switch it off in Task Manager under
+  Startup apps, where it may be called Python.
+- **If it's stuck:** in Task Manager, open Details and end `pythonw.exe`.
+
+## Use
+
 - **Ctrl+Alt+J** brings Jarvis up, and pressing it again sends it away.
 - Say **"Hey Jarvis"** or click the orb to start a conversation.
 - Say **"That's all"** or **"stop listening"**, or click the orb again, to end it. After that Jarvis
@@ -71,10 +90,21 @@ When you search for files, the names and dates of the matches are sent too, but 
 
 If you can see the orb, the microphone is on. If you can't, it's off.
 
-The first run downloads the speech, voice and wake word models (about 1 GB). After that, hearing and
-talking happen on your own computer. Right-click the tray icon to change the look or quit.
+The first time you bring Jarvis up, it downloads the speech, voice and wake word models (about 1 GB).
+After that, hearing and talking happen on your own computer. Right-click the tray icon to change the
+look or quit.
 To change the voice or how fast it talks, edit `MIX` and `SPEED` in `jarvis/voice.py`. If it stops
 too easily, raise `YOUR_SHARE` (how loud you have to be next to Jarvis) in `jarvis/listener.py`.
+
+While Jarvis is up, it uses about 1.5 GB of memory. Ten minutes after you send it away it gives most
+of that back, and then needs a few seconds to get ready when you call it again.
+
+## If something goes wrong
+
+- Without a terminal, errors go in `%LOCALAPPDATA%\Jarvis\problems.txt`. What you say is never in there.
+- Only one Jarvis runs at a time. Opening it again brings up the one that's running.
+- If you move this folder, untick and tick both boxes again, because they point to the old place.
+- To remove Jarvis, untick both boxes, quit it, then delete this folder and `%LOCALAPPDATA%\Jarvis`.
 
 ## Roadmap
 
@@ -83,4 +113,4 @@ too easily, raise `YOUR_SHARE` (how loud you have to be next to Jarvis) in `jarv
 - [x] 3. "Hey Jarvis", a voice, and conversations
 - [x] 4. Connect Claude for real answers
 - [x] 5. Open apps and websites, and search the web
-- [ ] 6. Start with Windows, and use less power
+- [x] 6. Start with Windows, and use less memory
