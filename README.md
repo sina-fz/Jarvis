@@ -67,6 +67,20 @@ Jarvis can also do things for you:
 - **"Look up who won the last World Cup"** searches the web and says the answer.
 - **"Set the volume to 30"**, **"mute"**, **"pause the music"**, **"next song"**.
 - **"Find my resume and open it"** searches your folders by file name.
+- **"What's on my calendar tomorrow?"**, **"add a dentist appointment on Friday at 3"**, or **"move it to 4"**.
+- **"Add milk to my groceries list in Notion"**, **"mark eggs as done"**, or **"make a page called..."**.
+
+### Google Calendar and Notion
+
+Jarvis uses the connections on your Claude account, so there's no extra password or cost. Connect or
+disconnect them at [claude.ai/customize/connectors](https://claude.ai/customize/connectors). Anything
+else you've connected there, such as Gmail or Google Drive, stays shut out.
+
+It can look things up, add, and change. It can't delete events or pages, replace a whole page, or
+invite people. If an event has other people in it, Jarvis asks you before changing it, because Google
+emails them. The rules are in `jarvis/connections.py`.
+
+### Memory
 
 Jarvis has two memories:
 
@@ -79,14 +93,18 @@ Jarvis has two memories:
 
 Both are sent to Claude at the start of each conversation, so don't store passwords in there.
 
-It can only use the fixed list of actions in `jarvis/tools.py`. It can't run commands, or delete,
-send or buy anything. Programs and scripts it finds are shown in their folder, never opened.
+### Limits, usage and privacy
+
+It can only use the fixed lists of actions in `jarvis/tools.py` and `jarvis/connections.py`. It can't
+run commands, or delete, send or buy anything. Programs and scripts it finds are shown in their
+folder, never opened.
 
 This uses your Claude Code login, so questions count toward your Claude plan. Run `claude` in a
 terminal and sign in if you haven't. Jarvis tells you when half of your 5-hour session is used, and
 stops at 75% until it resets. Everything you do with Claude counts, not just Jarvis. To change those
 numbers, edit `TELL_AT` and `STOP_AT` in `jarvis/brain.py`. What you say is sent to Claude as text, never as sound.
 When you search for files, the names and dates of the matches are sent too, but not what's inside them.
+When you ask about your calendar or Notion, the events and pages it looks at are sent as well.
 
 If you can see the orb, the microphone is on. If you can't, it's off.
 
@@ -114,3 +132,4 @@ of that back, and then needs a few seconds to get ready when you call it again.
 - [x] 4. Connect Claude for real answers
 - [x] 5. Open apps and websites, and search the web
 - [x] 6. Start with Windows, and use less memory
+- [x] 7. Read and change Google Calendar and Notion
