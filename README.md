@@ -40,8 +40,9 @@ the **^** arrow) and tick what you want:
 
 - **Ctrl+Alt+J** brings Jarvis up, and pressing it again sends it away.
 - Say **"Hey Jarvis"** or click the orb to start a conversation.
-- Say **"That's all"** or **"stop listening"**, or click the orb again, to end it. After that Jarvis
-  ignores everything until the next "Hey Jarvis" or click.
+- Say **"That's all"** or **"stop listening"**, or click the orb again, to end it. Any other goodbye,
+  like "good night" or "talk to you tomorrow", works too, but takes a few seconds longer. After that
+  Jarvis ignores everything until the next "Hey Jarvis" or click.
 - **Talk over it** to interrupt. It goes quiet as soon as you speak, then works out what you said:
   - "Stop", "wait" or "oh sorry, excuse me": it drops the answer and listens.
   - A new question: it answers that instead.
@@ -87,7 +88,8 @@ Jarvis has two memories:
 - **Overall:** lasting things you tell it, like "call me Sir" or "my sister is visiting in January".
   It saves these by itself, or when you say **"remember that..."**. Ask **"what do you remember about
   me?"**, or say **"forget that"**. They're kept in `%LOCALAPPDATA%\Jarvis\memory.txt`, which you can
-  open and edit.
+  open and edit. The part in brackets, like `[call them: Sir]`, is the name it uses to say hello and
+  goodbye.
 - **Session:** what you talked about since you brought Jarvis up with Ctrl+Alt+J. It lasts through
   "that's all", is never saved, and is gone when you send Jarvis away.
 

@@ -5,9 +5,10 @@ from difflib import SequenceMatcher
 
 NAME = "Sina"
 
-GREETINGS = (f"Hey {NAME}.", f"Hey {NAME}, what's up?", f"Hey {NAME}, I'm listening.")
-CHECK_IN = f"Hey {NAME}, is that all?"
-GOODBYE = f"Anytime, {NAME}."
+# {you} is your name, or whatever you asked Jarvis to call you. See what_to_call() in memory.py.
+GREETINGS = ("Hey {you}.", "Hey {you}, what's up?", "Hey {you}, I'm listening.")
+CHECK_IN = "Hey {you}, is that all?"
+GOODBYE = "Anytime, {you}."
 KEEP_GOING = "Okay, take your time."
 SWITCHED = {
     "light": "Okay, I'm on the light model.",

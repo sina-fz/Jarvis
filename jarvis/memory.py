@@ -4,6 +4,7 @@ Overall  lasting facts, kept in a text file on this computer until you ask Jarvi
 Session  what was said since you brought Jarvis up, never saved, and gone once you send it away
 """
 
+import re
 import threading
 from datetime import date
 
@@ -15,6 +16,10 @@ FILE = MODEL_FOLDER.parent / "memory.txt"  # one fact per line, so you can read 
 MOST_FACTS = 100  # Claude reads all of them in every conversation, so keep the list short
 LONGEST_FACT = 300  # letters
 LONGEST_SESSION = 6000  # letters; the oldest parts are dropped after that
+LONGEST_NAME = 30  # letters
+
+# At the end of the fact about what to call you, for the phrases Jarvis says without asking Claude
+_CALL_THEM = re.compile(r" ?\[call them: ([^\[\]]+)\]")
 
 _lock = threading.Lock()
 _numbered = {}  # the facts by the numbers Claude knows them by
@@ -23,12 +28,15 @@ _session = []  # [who, what they said]
 
 # Overall memory: remember() and forget() are on Claude's menu in tools.py
 
-def remember(fact, replaces=None):
+def remember(fact, replaces=None, call_them=None):
     fact = " ".join(fact.split())
+    call_them = " ".join(re.sub(r"[\[\]{}]", " ", call_them or "").split())[:LONGEST_NAME].strip()
     if not fact:
         raise ActionError("There's nothing to remember.")
     if len(fact) > LONGEST_FACT:
         raise ActionError(f"That's too long. Say it in under {LONGEST_FACT} letters.")
+    if call_them:
+        fact = f"{_CALL_THEM.sub('', fact)} [call them: {call_them}]"
     with _lock:
         lines = _read()
         if any(_without_date(line).lower() == fact.lower() for line in lines):
@@ -58,6 +66,17 @@ def forget(numbers):
             raise ActionError("There's no fact with that number.")
         _write([line for line in lines if line not in gone])
     return "Forgotten: " + "; ".join(_without_date(line) for line in gone)
+
+
+def what_to_call():
+    """Your name, or what you asked Jarvis to call you, such as Sir."""
+    try:
+        with _lock:
+            lines = _read()
+    except OSError:  # another program is using the file right now
+        return NAME
+    names = [match[1].strip() for line in lines if (match := _CALL_THEM.search(line))]
+    return names[-1] if names else NAME  # the last one is the newest
 
 
 def _read():

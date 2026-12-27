@@ -13,7 +13,7 @@ import random
 
 from PySide6.QtCore import QObject, QTimer
 
-from jarvis import phrases
+from jarvis import memory, phrases
 from jarvis.listener import OVER, PAUSE, TALK, WAKE
 from jarvis.problems import report
 
@@ -44,6 +44,7 @@ class Assistant(QObject):
         self._asked_if_done = False
         self._unfinished = ""  # the first part of a sentence you haven't finished yet
         self._cut_off = ""  # what Jarvis was saying when you interrupted it
+        self._from_claude = False  # whether Claude wrote what Jarvis is saying
         self._unclear = 0  # how many times you talked over this answer without it being clear
         self._done_speaking = False  # whether Jarvis had just finished when you interrupted it
 
@@ -88,6 +89,7 @@ class Assistant(QObject):
         self._rest_timer.stop()
         self._transcriber.wake_up()  # first, because "Hey Jarvis" needs it
         self._speaker.wake_up()
+        self._prepare_phrases()
         try:
             self._speaker.find_devices()
             self._listener.start()
@@ -142,6 +144,11 @@ class Assistant(QObject):
         self._brain.begin()
         self._say(random.choice(phrases.GREETINGS), then=self._listen)
 
+    def _prepare_phrases(self):
+        """Have the short phrases ready to play, with the name you want in them."""
+        you = memory.what_to_call()
+        self._speaker.prepare([phrase.format(you=you) for phrase in phrases.FIXED])
+
     def _listen(self):
         self._set_mode("listening")
         self._listener.set_mode(TALK)
@@ -151,10 +158,13 @@ class Assistant(QObject):
         self._quiet_timer.start(int(seconds * 1000))
 
     def _say(self, text, then):
+        if text in phrases.FIXED:
+            text = text.format(you=memory.what_to_call())
         self._quiet_timer.stop()
         # You can talk over Jarvis, except when it's saying goodbye.
         self._listener.set_mode(PAUSE if then == self._wait else OVER)
         self._after_speaking = then
+        self._from_claude = False
         self._unclear = 0
         self._set_mode("speaking")
         print(f"Jarvis: {text}", flush=True)
@@ -229,7 +239,7 @@ class Assistant(QObject):
         self._speaker.stop()
         self._brain.stop()
         self._question = None
-        self._cut_off = "" if saying in phrases.FIXED else saying
+        self._cut_off = saying if self._from_claude else ""
         if stop or (phrases.is_lone_word(text) and not asking):
             print(f"You: {text}", flush=True)
             self._asked_if_done = False
@@ -275,6 +285,7 @@ class Assistant(QObject):
             return
         if self.mode == "thinking":
             self._after_speaking = self._after_answer
+            self._from_claude = True
             self._unclear = 0
             self.mode = "speaking"  # the orb keeps thinking until the sound starts
             self._listener.set_mode(OVER)
@@ -286,6 +297,7 @@ class Assistant(QObject):
         if number == self._question:
             self._question = None
             self._speaker.finish()
+            self._prepare_phrases()  # you may have just said what to call you
 
     def _on_ending(self, number):
         if number == self._question:

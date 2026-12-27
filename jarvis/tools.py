@@ -19,7 +19,7 @@ def _choice(*options):
 
 
 def _end_conversation():
-    return "It will end after your reply, so say a goodbye of a few words."
+    return "It will end after your reply. Say one short goodbye, or nothing more if you already did."
 
 
 # name, what Claude is told about it, what it needs, optional extras, and the function to run
@@ -66,7 +66,10 @@ MENU = [
         "remember",
         "Save a lasting fact about the user for future conversations.",
         {"fact": _text("One short sentence that makes sense on its own, with any date written in full")},
-        {"replaces": {"type": "integer", "description": "The number of an old fact that this one updates"}},
+        {
+            "replaces": {"type": "integer", "description": "The number of an old fact that this one updates"},
+            "call_them": _text("Only if the fact is what to call the user: just that word, such as Sir"),
+        },
         memory.remember,
     ),
     (
@@ -76,9 +79,9 @@ MENU = [
     ),
     (
         END,
-        "Stop listening until the user calls you again. Use it only when they clearly say they're "
-        "finished talking to you, such as 'that's all for tonight', 'I don't need anything else' or "
-        "'talk to you later', even if it's a bit misheard. A simple 'thanks' isn't enough.",
+        "End the conversation and turn the microphone off until the user calls you again. Use it every "
+        "time they say goodbye or are finished talking to you, even if it's a bit misheard, and call it "
+        "before you write your goodbye. A simple 'thanks' isn't a goodbye.",
         {}, {}, _end_conversation,
     ),
 ]

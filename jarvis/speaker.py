@@ -11,7 +11,6 @@ import numpy as np
 import sounddevice as sd
 from PySide6.QtCore import QObject, Signal
 
-from jarvis import phrases
 from jarvis.models import LOADING
 from jarvis.voice import SAMPLE_RATE, Voice, split_opening
 
@@ -66,6 +65,10 @@ class Speaker(QObject):
     def rest(self):
         """Give the voice's memory back. It loads again when it's needed."""
         self._maker.submit(self._unload)
+
+    def prepare(self, phrases):
+        """Make these ahead of time, so they can start right away."""
+        self._maker.submit(self._prepare, phrases)
 
     def say(self, text):
         """Say one thing. The finished signal arrives at the end, unless stop() is called."""
@@ -123,8 +126,6 @@ class Speaker(QObject):
                 self._load()
         except Exception as error:
             self.failed.emit(f"I couldn't load my voice: {error}")
-            return
-        self._prepare(phrases.FIXED)
 
     def _unload(self):
         self._voice = None
@@ -137,7 +138,7 @@ class Speaker(QObject):
     def _prepare(self, waiting, tries=20):
         """Make one phrase, then get back in line for the rest, so real answers go first."""
         waiting = [text for text in waiting if text not in self._ready]
-        if not waiting:
+        if not waiting or not self._voice:
             return
         text, *waiting = waiting
         try:
