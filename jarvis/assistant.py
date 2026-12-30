@@ -13,12 +13,13 @@ import random
 
 from PySide6.QtCore import QObject, QTimer
 
-from jarvis import memory, phrases
+from jarvis import memory, music_volume, phrases
 from jarvis.listener import OVER, PAUSE, TALK, WAKE
 from jarvis.problems import report
 
 QUIET_MINUTES = 5  # after this long without a word, ask "is that all?"
 ANSWER_SECONDS = 60  # and if nobody answers that, go back to waiting
+MUSIC_SECONDS = 15  # Apple Music is silent while you talk, so after this long without a word, bring it back
 FINISH_SECONDS = 4  # if you stop in the middle of a sentence, wait this long for the rest
 LEVEL_MS = 33  # how often the orb reacts to a voice
 REST_MINUTES = 10  # after being away this long, give back the memory for hearing and talking
@@ -42,6 +43,7 @@ class Assistant(QObject):
         self._after_answer = self._listen  # what to do once Claude's answer has been spoken
         self._after_speaking = None  # what to do once Jarvis stops talking
         self._asked_if_done = False
+        self._checked_music = False  # whether we know that no music is playing
         self._unfinished = ""  # the first part of a sentence you haven't finished yet
         self._cut_off = ""  # what Jarvis was saying when you interrupted it
         self._from_claude = False  # whether Claude wrote what Jarvis is saying
@@ -115,6 +117,7 @@ class Assistant(QObject):
         self._orb.set_state(ORB_STATES.get(mode, "idle"))
 
     def _go_away(self):
+        music_volume.bring_back()
         self._listener.stop()
         self._speaker.stop()
         self._question = None
@@ -137,10 +140,13 @@ class Assistant(QObject):
         self._unfinished = self._cut_off = ""
         self._question = None
         self._brain.end()
+        music_volume.bring_back()
         self._set_mode("waiting")
         self._listener.set_mode(WAKE)
 
     def _greet(self):
+        music_volume.silence()
+        self._checked_music = False
         self._brain.begin()
         self._say(random.choice(phrases.GREETINGS), then=self._listen)
 
@@ -155,6 +161,8 @@ class Assistant(QObject):
         seconds = ANSWER_SECONDS if self._asked_if_done else QUIET_MINUTES * 60
         if self._unfinished:
             seconds = FINISH_SECONDS
+        elif music_volume.is_silenced() and not (self._asked_if_done or self._checked_music):
+            seconds = MUSIC_SECONDS
         self._quiet_timer.start(int(seconds * 1000))
 
     def _say(self, text, then):
@@ -275,6 +283,7 @@ class Assistant(QObject):
                 self._say(phrases.SWITCHED[level], then=self._listen)
                 return
         self._after_answer = self._listen
+        self._checked_music = False  # you may be asking for some
         self._question = self._brain.ask(question, self._cut_off)
         self._cut_off = ""
 
@@ -331,6 +340,12 @@ class Assistant(QObject):
             self._respond(self._unfinished)
         elif self._asked_if_done:
             self._wait()
+        elif music_volume.is_silenced() and not self._checked_music:
+            if music_volume.is_playing():
+                self._wait()
+            else:
+                self._checked_music = True
+                self._quiet_timer.start((QUIET_MINUTES * 60 - MUSIC_SECONDS) * 1000)
         else:
             self._asked_if_done = True
             self._say(phrases.CHECK_IN, then=self._listen)

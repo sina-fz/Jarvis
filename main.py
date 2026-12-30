@@ -8,6 +8,7 @@ import threading
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from jarvis import music_volume
 from jarvis.assistant import Assistant
 from jarvis.brain import Brain
 from jarvis.caption import Caption
@@ -40,6 +41,8 @@ def main():
         return 0
     # Hiding the orb should not quit Jarvis. Only the tray's Quit does that.
     app.setQuitOnLastWindowClosed(False)
+
+    music_volume.bring_back()  # in case Jarvis was stopped last time while the music was silent
 
     orb = Orb()
     echo = EchoRemover()

@@ -76,6 +76,7 @@ have it:
 - **"Minimize Chrome"**, **"maximize this"**, **"bring up Apple Music"**, or **"minimize everything"**.
 - **"Close this tab"** or **"close the YouTube tab"**, in Chrome.
 - **"Add milk to my groceries list in Notion"**, **"mark eggs as done"**, or **"make a page called..."**.
+- **"Play some Travis Scott"**, and more in Apple Music. See below.
 
 ### Google Calendar and Notion
 
@@ -88,6 +89,26 @@ To see your calendar on the screen, sign in to Google in Chrome with that same a
 It can look things up, add, and change. It can't delete events or pages, replace a whole page, or
 invite people. If an event has other people in it, Jarvis asks you before changing it, because Google
 emails them. The rules are in `jarvis/connections.py`.
+
+### Apple Music
+
+This needs the Apple Music app from the Microsoft Store, in English and signed in.
+
+- **"Play Travis Scott"**, a song, an album, or **"my gym playlist"**. It can play anything on Apple
+  Music. If you ask for **"my"** or **"downloaded"** songs, it looks in your library. If it isn't
+  there, it tells you and asks if it should play it from Apple Music instead.
+- **"Play this album next"** or **"add SICKO MODE to the queue"**.
+- **"Show me The Weeknd's page"**, **"what Travis Scott songs do I have?"**, **"what song is this?"**.
+- **"Pause"**, **"next song"**, or **"shuffle my gym playlist"**.
+
+Once the music starts, the conversation is over. Say "Hey Jarvis" or click the orb to talk again. The
+music goes silent while you talk, because Jarvis would take the singing for your voice, and comes back
+when you're done or after 15 seconds of silence. If loud music drowns out "Hey Jarvis", click the orb.
+
+Apple doesn't let other programs control its Windows app, so Jarvis presses the app's own buttons.
+That usually takes 5 to 15 seconds, or longer when the computer is busy, and an update from Apple could
+break it. It only presses the ones named in `jarvis/music.py`, so it can't delete songs or change your
+playlists.
 
 ### Memory
 
@@ -106,8 +127,9 @@ Both are sent to Claude at the start of each conversation, so don't store passwo
 ### Limits, usage and privacy
 
 It can only use the fixed lists of actions in `jarvis/tools.py` and `jarvis/connections.py`. It can't
-run commands, read what's on your screen, close apps, or delete, send or buy anything. Programs and
-scripts it finds are shown in their folder, never opened.
+run commands, read what's on your screen (except the names in Apple Music and of your windows and
+tabs), close apps, or delete, send or buy anything. Programs and scripts it finds are shown in their
+folder, never opened.
 
 This uses your Claude Code login, so questions count toward your Claude plan. Run `claude` in a
 terminal and sign in if you haven't. Jarvis tells you when half of your 5-hour session is used, and
@@ -117,6 +139,8 @@ When you search for files, the names and dates of the matches are sent too, but 
 When you ask about your calendar or Notion, the events and pages it looks at are sent as well.
 When you ask it to change a window or close a tab, the name of that window or tab is sent too, or the
 names of the tabs that match.
+When you ask for music, the names it finds there are sent to Claude, such as songs and playlists. The
+words it searches for go to Apple's public search, without your name or account.
 
 If you can see the orb, the microphone is on. If you can't, it's off.
 
@@ -145,3 +169,4 @@ of that back, and then needs a few seconds to get ready when you call it again.
 - [x] 5. Open apps and websites, and search the web
 - [x] 6. Start with Windows, and use less memory
 - [x] 7. Read and change Google Calendar and Notion
+- [x] 8. Play Apple Music

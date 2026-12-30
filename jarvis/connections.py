@@ -34,7 +34,10 @@ HIDDEN += [NOTION + name for name in (
 
 GUESTS = ("attendees", "attendeeEmails", "addedAttendees", "addedAttendeeEmails", "removedAttendeeEmails")
 SMALL_CHANGES = ("insert_content", "update_content", "update_properties")
-OPENS_BROWSER = ("mcp__jarvis__open_website", "mcp__jarvis__search_in_browser")
+# These send words to the internet: the first two to a website, the others to Apple's music search
+SENDS_WORDS = tuple("mcp__jarvis__" + name for name in (
+    "open_website", "search_in_browser", "play_music", "show_music",
+))
 
 
 class Guard:
@@ -60,11 +63,11 @@ class Guard:
 
     async def _before(self, call, _id, _context):
         tool, details = call["tool_name"], call["tool_input"]
-        if tool in OPENS_BROWSER and self._read_during == self._get_question():
+        if tool in SENDS_WORDS and self._read_during == self._get_question():
             # Someone else may have written the event or page, and it could try to make Claude
             # send what it just read to their website.
-            return _answer("deny", "You just read something private, so don't open anything yet. Say what "
-                                   f"you found, and open it if {NAME} then asks you to.")
+            return _answer("deny", "You just read something private, so don't open or play anything yet. "
+                                   f"Say what you found, and do it if {NAME} then asks you to.")
         if tool not in ALLOWED:
             return {}  # tools.py checks its own actions
         print(f"Action: {tool.rsplit('__', 1)[-1]}", flush=True)

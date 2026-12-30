@@ -14,12 +14,15 @@ STYLE, NOT_AN_APP = -20, 0x0080 | 0x08000000  # small tools and overlays, like J
 CLOAKED = 14  # "visible" to Windows, but not on the screen
 READ_NAME = 0x1000
 DESKTOP = ("Progman", "WorkerW")
+KEY_DOWN, KEY_UP, ESCAPE = 0x0100, 0x0101, 0x1B
 
 _user32 = ctypes.WinDLL("user32")
 _kernel32 = ctypes.WinDLL("kernel32")
 _dwmapi = ctypes.WinDLL("dwmapi")
 _EACH = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 _user32.EnumWindows.argtypes = [_EACH, wintypes.LPARAM]
+_user32.EnumChildWindows.argtypes = [wintypes.HWND, _EACH, wintypes.LPARAM]
+_user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 for _name in ("IsWindowVisible", "IsIconic", "IsZoomed"):
     getattr(_user32, _name).argtypes = [wintypes.HWND]
 for _name in ("GetWindowTextW", "GetClassNameW"):
@@ -96,6 +99,28 @@ def is_minimized(handle):
 
 def is_maximized(handle):
     return bool(_user32.IsZoomed(handle))
+
+
+def popups_of(handle):
+    """The small windows an app has open next to this one, such as menus."""
+    found, owner = [], _owner(handle)
+
+    def look(other, _):
+        if other != handle and _user32.IsWindowVisible(other) and _owner(other) == owner:
+            found.append(other)
+        return True
+
+    _user32.EnumWindows(_EACH(look), 0)
+    return found
+
+
+def press_escape(handle):
+    """Press Escape in one window only, whichever one you're typing in."""
+    parts = [handle]
+    _user32.EnumChildWindows(handle, _EACH(lambda part, _: parts.append(part) or True), 0)
+    for part in parts:
+        _user32.PostMessageW(part, KEY_DOWN, ESCAPE, 1)
+        _user32.PostMessageW(part, KEY_UP, ESCAPE, 1)
 
 
 def _is_app(handle):

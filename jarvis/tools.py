@@ -1,13 +1,14 @@
-"""The menu of actions Claude can choose from. They're in actions.py and memory.py."""
+"""The menu of actions Claude can choose from. They're in actions.py, music.py and memory.py."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
-from jarvis import actions, memory
+from jarvis import actions, memory, music
 from jarvis.problems import report
 
 SERVER = "jarvis"
 END = "end_conversation"
+SLOW = ("play_music", "show_music")  # these take several seconds
 
 
 def _text(description):
@@ -16,6 +17,21 @@ def _text(description):
 
 def _choice(*options):
     return {"type": "string", "enum": list(options)}
+
+
+_MUSIC = {
+    "kind": _choice(*music.LIBRARY),
+}
+_WHICH_MUSIC = {
+    "name": _text("The name of the song, album, artist or playlist, spelled the way it really is: when "
+                  "you hear 'the weekend', they may mean the artist The Weeknd"),
+    "artist": _text("Who made the song or album. Always fill it in if you know, to get the right version"),
+    "in_library": {
+        "type": "boolean",
+        "description": "Only look in their own library. Use it when they say 'my songs', 'my music' or "
+                       "'downloaded', and leave it out otherwise.",
+    },
+}
 
 
 def _end_conversation():
@@ -73,8 +89,38 @@ MENU = [
         {"level": {"type": "integer", "minimum": 0, "maximum": 100}}, actions.change_volume,
     ),
     (
+        "play_music",
+        "Play a song, album, artist or playlist in Apple Music, or put it in the queue. It can play "
+        "anything Apple Music has, and the user's own playlists. It takes about ten seconds, so before "
+        "you call it, always say what you're doing, like 'Putting on some Drake.'",
+        _MUSIC,
+        {
+            **_WHICH_MUSIC,
+            "when": {
+                **_choice(*music.WHEN),
+                "description": "now, which is what 'play' means, next for right after this song, or last "
+                               "for the end of the queue",
+            },
+            "shuffle": {"type": "boolean", "description": "Only if they ask to shuffle an album or playlist"},
+        },
+        music.play_music,
+    ),
+    (
+        "show_music",
+        "Put an artist, album, song or playlist on the screen in Apple Music without playing it. It also "
+        "tells you what they have: use in_library with an artist to see their songs by that artist, or "
+        "leave out the name to see all their playlists.",
+        _MUSIC, _WHICH_MUSIC, music.show_music,
+    ),
+    (
+        "whats_playing",
+        "Find out which song Apple Music is playing, and which page is open there, such as when they say "
+        "'this song' or 'this album'.",
+        {}, {}, music.whats_playing,
+    ),
+    (
         "press_media_key",
-        "Control music or video that's already open. Play and pause are the same key.",
+        "Pause, resume or skip music or video that's already open. Play and pause are the same key.",
         {"key": _choice(*actions.MEDIA_KEYS)}, {}, actions.press_media_key,
     ),
     (
@@ -115,19 +161,27 @@ BUILT_IN = ["WebSearch"]  # Claude's own web search, for answers it says out lou
 ALLOWED = BUILT_IN + [f"mcp__{SERVER}__{name}" for name, *_ in MENU]
 
 
-def make_server(is_cancelled, on_done):
+def _ends_conversation(name, details):
+    """Saying goodbye does. So does starting music, or Jarvis would hear the singing as you talking."""
+    return name == END or (name == "play_music" and details.get("when", "now") == "now")
+
+
+def make_server(get_question, is_cancelled, on_slow, on_done):
     """Package the menu for Claude.
 
-    is_cancelled() is checked right before acting, so a click can still stop an action.
-    on_done(name) is called after each action that worked.
+    get_question() is the number of the question being answered. is_cancelled(number) is checked right
+    before acting, so a click can still stop an action, even if you've asked something else since.
+    on_slow() is called before an action that takes several seconds.
+    on_done(name, ends) is called after each action that worked. ends means the conversation is over.
     """
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
     worker = ThreadPoolExecutor(max_workers=1)  # one action at a time, away from the conversation
 
-    def run(action, details):
-        if is_cancelled():
+    def run(action, details, question):
+        if is_cancelled(question):
             return "Cancelled by the user.", False
+        music.stop_when(lambda: is_cancelled(question))  # finding music takes a while, so it checks again
         try:
             return action(**details), True
         except actions.ActionError as problem:
@@ -148,9 +202,12 @@ def make_server(is_cancelled, on_done):
         @tool(name, description, schema)
         async def handler(details):
             print(f"Action: {name} {details}", flush=True)
-            result, worked = await asyncio.get_running_loop().run_in_executor(worker, run, action, details)
-            if worked:
-                on_done(name)
+            question = get_question()
+            if name in SLOW:
+                on_slow()
+            result, worked = await asyncio.get_running_loop().run_in_executor(worker, run, action, details, question)
+            if worked and not is_cancelled(question):
+                on_done(name, _ends_conversation(name, details))
             return {"content": [{"type": "text", "text": result}], "is_error": not worked}
 
         return handler
