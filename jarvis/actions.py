@@ -13,14 +13,19 @@ import subprocess
 import threading
 import time
 import uuid
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
+
+from jarvis import chrome
 
 SEARCH_PAGES = {
     "google": "https://www.google.com/search?q=",
     "youtube": "https://www.youtube.com/results?search_query=",
     "maps": "https://www.google.com/maps/search/",
 }
+CALENDAR_PAGE = "https://calendar.google.com/calendar/r"
+CALENDAR_VIEWS = ("day", "week", "month")
 MEDIA_KEYS = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1}  # Windows key codes
 VOLUME_STEP = 10
 
@@ -136,15 +141,27 @@ def check_address(address):
 
 def open_website(address):
     address = check_address(address)
-    os.startfile(address)
+    chrome.open_page(address)
     return f"Opened {address} in the browser."
 
 
 def search_in_browser(site, words):
     if site not in SEARCH_PAGES:
         raise ActionError(f"I can only search on {', '.join(SEARCH_PAGES)}.")
-    os.startfile(SEARCH_PAGES[site] + quote_plus(words))
+    chrome.open_page(SEARCH_PAGES[site] + quote_plus(words))
     return f"Opened a {site} search for {words!r} in the browser. You can't see the results."
+
+
+def show_calendar(view, day):
+    if view not in CALENDAR_VIEWS:
+        raise ActionError(f"The view has to be one of these: {', '.join(CALENDAR_VIEWS)}.")
+    try:
+        day = date.fromisoformat(day)
+    except ValueError:
+        raise ActionError(f"{day!r} isn't a date like 2027-01-31.") from None
+    chrome.open_page(f"{CALENDAR_PAGE}/{view}/{day.year}/{day.month}/{day.day}")
+    shown = f"{day:%A, %B} {day.day}, {day.year}"
+    return f"The {view} with {shown} is on the screen." if view != "day" else f"{shown} is on the screen."
 
 
 # Sound

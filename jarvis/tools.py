@@ -42,6 +42,16 @@ MENU = [
         actions.search_in_browser,
     ),
     (
+        "show_calendar",
+        "Put the user's Google Calendar on the screen at a date, for requests like 'show me Friday', "
+        "'go to next week' or 'open my calendar'. To know what's on it, look the events up.",
+        {
+            "view": _choice(*actions.CALENDAR_VIEWS),
+            "day": _text("The date to show, such as 2027-01-31. For a week or month, any day in it"),
+        },
+        {}, actions.show_calendar,
+    ),
+    (
         "change_volume",
         "Change the computer's volume. Up and down move it by 10; set needs a level.",
         {"change": _choice("set", "up", "down", "mute", "unmute")},

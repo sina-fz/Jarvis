@@ -61,7 +61,8 @@ Ask it anything. Every conversation starts on Claude's lightest model to save us
 - **"Use the smartest model"** or **"use Opus"** picks the strongest one.
 - **"Go back to the light model"** switches back.
 
-Jarvis can also do things for you:
+Jarvis can also do things for you. Web pages open in Chrome, or in your usual browser if you don't
+have it:
 
 - **"Open Chrome"**, **"open YouTube"**, or any other app or website.
 - **"Google flights to Toronto"**, or search YouTube or Maps the same way.
@@ -69,6 +70,7 @@ Jarvis can also do things for you:
 - **"Set the volume to 30"**, **"mute"**, **"pause the music"**, **"next song"**.
 - **"Find my resume and open it"** searches your folders by file name.
 - **"What's on my calendar tomorrow?"**, **"add a dentist appointment on Friday at 3"**, or **"move it to 4"**.
+- **"Show me Friday on my calendar"** or **"go to next week"** puts Google Calendar on the screen.
 - **"Add milk to my groceries list in Notion"**, **"mark eggs as done"**, or **"make a page called..."**.
 
 ### Google Calendar and Notion
@@ -76,6 +78,8 @@ Jarvis can also do things for you:
 Jarvis uses the connections on your Claude account, so there's no extra password or cost. Connect or
 disconnect them at [claude.ai/customize/connectors](https://claude.ai/customize/connectors). Anything
 else you've connected there, such as Gmail or Google Drive, stays shut out.
+
+To see your calendar on the screen, sign in to Google in Chrome with that same account.
 
 It can look things up, add, and change. It can't delete events or pages, replace a whole page, or
 invite people. If an event has other people in it, Jarvis asks you before changing it, because Google
