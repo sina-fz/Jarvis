@@ -43,13 +43,28 @@ MENU = [
     ),
     (
         "show_calendar",
-        "Put the user's Google Calendar on the screen at a date, for requests like 'show me Friday', "
-        "'go to next week' or 'open my calendar'. To know what's on it, look the events up.",
+        "Put the user's Google Calendar on the screen at a date, for requests like 'show me Friday' or "
+        "'go to next week', and along with your answer to 'what do I have today?'. It only shows it, so "
+        "look the events up to know what's on.",
         {
             "view": _choice(*actions.CALENDAR_VIEWS),
             "day": _text("The date to show, such as 2027-01-31. For a week or month, any day in it"),
         },
         {}, actions.show_calendar,
+    ),
+    (
+        "close_tab",
+        "Close one tab in Chrome, when the user asks. 'This tab' always means the one showing. 'Close "
+        "it' or 'close the calendar' after you opened a page means the one opened by you.",
+        {"which": _choice(*actions.TABS)},
+        {"name": _text("Only for by_name: words from the tab's title, such as YouTube")}, actions.close_tab,
+    ),
+    (
+        "change_window",
+        "Minimize, maximize or bring back the window of an app that's already open.",
+        {"change": _choice(*actions.WINDOW_CHANGES)},
+        {"app": _text("The app's name, such as Google Chrome. Leave it out for 'this', the one in front")},
+        actions.change_window,
     ),
     (
         "change_volume",

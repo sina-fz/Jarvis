@@ -55,7 +55,8 @@ it does that, only a click interrupts it: about the first 4 seconds of talking a
 and the first second or two of every answer. If its voice is louder than yours, it can miss a short
 word: say it again, click, or turn the volume down. All of this happens on your computer.
 
-Ask it anything. Every conversation starts on Claude's lightest model to save usage:
+Ask it anything. Answers are short, like in a conversation. Say **"tell me more"** or **"explain it"**
+for a longer one. Every conversation starts on Claude's lightest model to save usage:
 
 - **"Use a smarter model"** or **"think hard about..."** moves up to Sonnet.
 - **"Use the smartest model"** or **"use Opus"** picks the strongest one.
@@ -70,7 +71,10 @@ have it:
 - **"Set the volume to 30"**, **"mute"**, **"pause the music"**, **"next song"**.
 - **"Find my resume and open it"** searches your folders by file name.
 - **"What's on my calendar tomorrow?"**, **"add a dentist appointment on Friday at 3"**, or **"move it to 4"**.
-- **"Show me Friday on my calendar"** or **"go to next week"** puts Google Calendar on the screen.
+- **"Show me Friday on my calendar"** or **"go to next week"** puts Google Calendar on the screen. It
+  shows it when you ask **"what do I have today?"** too. Say **"close it"** when you're done.
+- **"Minimize Chrome"**, **"maximize this"**, **"bring up Apple Music"**, or **"minimize everything"**.
+- **"Close this tab"** or **"close the YouTube tab"**, in Chrome.
 - **"Add milk to my groceries list in Notion"**, **"mark eggs as done"**, or **"make a page called..."**.
 
 ### Google Calendar and Notion
@@ -102,8 +106,8 @@ Both are sent to Claude at the start of each conversation, so don't store passwo
 ### Limits, usage and privacy
 
 It can only use the fixed lists of actions in `jarvis/tools.py` and `jarvis/connections.py`. It can't
-run commands, or delete, send or buy anything. Programs and scripts it finds are shown in their
-folder, never opened.
+run commands, read what's on your screen, close apps, or delete, send or buy anything. Programs and
+scripts it finds are shown in their folder, never opened.
 
 This uses your Claude Code login, so questions count toward your Claude plan. Run `claude` in a
 terminal and sign in if you haven't. Jarvis tells you when half of your 5-hour session is used, and
@@ -111,6 +115,8 @@ stops at 75% until it resets. Everything you do with Claude counts, not just Jar
 numbers, edit `TELL_AT` and `STOP_AT` in `jarvis/brain.py`. What you say is sent to Claude as text, never as sound.
 When you search for files, the names and dates of the matches are sent too, but not what's inside them.
 When you ask about your calendar or Notion, the events and pages it looks at are sent as well.
+When you ask it to change a window or close a tab, the name of that window or tab is sent too, or the
+names of the tabs that match.
 
 If you can see the orb, the microphone is on. If you can't, it's off.
 

@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 
-from jarvis import chrome
+from jarvis import chrome, windows
 
 SEARCH_PAGES = {
     "google": "https://www.google.com/search?q=",
@@ -26,6 +26,10 @@ SEARCH_PAGES = {
 }
 CALENDAR_PAGE = "https://calendar.google.com/calendar/r"
 CALENDAR_VIEWS = ("day", "week", "month")
+WINDOW_CHANGES = ("minimize", "maximize", "normal_size", "bring_to_front", "minimize_all")
+WINDOW_SECONDS = 2  # how long to wait for a window to change
+APP_SECONDS = 15  # and for an app to start
+TABS = ("showing", "opened_by_you", "by_name")
 MEDIA_KEYS = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1}  # Windows key codes
 VOLUME_STEP = 10
 
@@ -103,11 +107,26 @@ def open_app(name):
         load_apps()
         match, similar = match_app(name, _apps_now())
     if match:
+        before = {window.handle for window in windows.windows_of(match)}
         os.startfile(f"shell:AppsFolder\\{_apps_now()[match]}")
+        threading.Thread(target=_show_app, args=(match, before), daemon=True).start()
         return f"Opened {match}."
     if similar:
         raise ActionError(f"No single match for {name!r}. Similar apps: {', '.join(similar)}.")
     raise ActionError(f"No installed app is called {name!r}.")
+
+
+def _show_app(name, before):
+    """Windows can open an app behind what you're using, so wait for its window and lift it up."""
+    started = time.monotonic()
+    while time.monotonic() - started < APP_SECONDS:
+        time.sleep(0.2)
+        found = windows.windows_of(name)
+        new = [window for window in found if window.handle not in before]
+        # An app that was already open may just show the window it had
+        if new or (found and time.monotonic() - started > 1.5):
+            windows.bring_back((new or found)[0].handle)
+            return
 
 
 def _apps_now():
@@ -159,9 +178,82 @@ def show_calendar(view, day):
         day = date.fromisoformat(day)
     except ValueError:
         raise ActionError(f"{day!r} isn't a date like 2027-01-31.") from None
-    chrome.open_page(f"{CALENDAR_PAGE}/{view}/{day.year}/{day.month}/{day.day}")
+    chrome.open_page(f"{CALENDAR_PAGE}/{view}/{day.year}/{day.month}/{day.day}", kind="Calendar")
     shown = f"{day:%A, %B} {day.day}, {day.year}"
     return f"The {view} with {shown} is on the screen." if view != "day" else f"{shown} is on the screen."
+
+
+def close_tab(which, name=""):
+    if which not in TABS:
+        raise ActionError(f"Say which tab: {', '.join(TABS)}.")
+    tabs = chrome.tabs()
+    if which == "opened_by_you":
+        newest = chrome.last_opened()
+        found = [tab for tab in tabs if tab.id == newest]
+        if not found:
+            chrome.forget(newest)
+            raise ActionError("The last page you opened is already closed, or you didn't open one.")
+    elif which == "by_name":
+        words = _words(name)
+        found = [tab for tab in tabs if words and set(words) <= set(_words(tab.name))]
+        if not found:
+            raise ActionError(f"No tab in Chrome is called {name!r}.")
+        if len(found) > 1:
+            names = "; ".join(tab.name[:60] for tab in found[:MAX_RESULTS])
+            raise ActionError(f"{len(found)} tabs match, so ask which one: {names}.")
+    else:
+        found = [tab for tab in tabs if tab.showing and not windows.is_minimized(tab.window)][:1]
+        if not found:
+            raise ActionError("No Chrome tab is showing.")
+    if not chrome.close(found[0]):
+        windows.bring_back(found[0].window)
+        raise ActionError("It didn't close. It may be pinned, or Chrome may be asking if they want to leave.")
+    return f"Closed the tab {found[0].name[:60]!r}."
+
+
+# Windows
+
+def change_window(change, app=""):
+    if change not in WINDOW_CHANGES:
+        raise ActionError(f"I can only {', '.join(WINDOW_CHANGES)}.")
+    app = NICKNAMES.get(app.strip().lower(), app.strip())
+    if change == "minimize_all" or not app:
+        found = [window for window in windows.open_windows() if not windows.is_minimized(window.handle)]
+    else:
+        found = windows.windows_of(app)
+    if not found:
+        raise ActionError(f"{app} isn't open." if app else "No window is showing.")
+    if change != "minimize_all" and not (change == "minimize" and app):
+        found = found[:1]  # the front one
+
+    for window in found:
+        if change in ("minimize", "minimize_all"):
+            windows.change_size(window.handle, windows.MINIMIZE)
+        elif change == "bring_to_front":
+            windows.bring_back(window.handle)
+        else:
+            windows.change_size(window.handle, windows.MAXIMIZE if change == "maximize" else windows.NORMAL)
+            windows.lift(window.handle)
+    if not _wait_until(lambda: all(_is_changed(window.handle, change) for window in found)):
+        raise ActionError("Windows didn't allow that for this window.")
+    return "Done." if change == "minimize_all" else f"Done with {app or found[0].app[:60]}."
+
+
+def _is_changed(handle, change):
+    if change in ("minimize", "minimize_all"):
+        return windows.is_minimized(handle)
+    return not windows.is_minimized(handle) and (
+        change == "bring_to_front" or windows.is_maximized(handle) == (change == "maximize")
+    )
+
+
+def _wait_until(is_done):
+    give_up = time.monotonic() + WINDOW_SECONDS
+    while not is_done():
+        if time.monotonic() > give_up:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 # Sound
